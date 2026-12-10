@@ -1,13 +1,13 @@
 # a8e
 
-**100% offline, stateless local codebase architecture visualizer** compiled into a single standalone binary.
+**100% offline, stateless local codebase architecture visualizer** — native **Tauri v2 + Rust** desktop app & CLI in a single **~5 MB** binary.
 
 Zero LLM calls, zero external network requests, zero databases, zero API keys — your code never leaves your machine.
 
 ## Features
 
-- **Single standalone binary (`a8e`)**: frontend + Mermaid/ELK layout engine + local HTTP server + static analyzer all embedded in one executable.
-- **Instant offline architecture diagrams**:
+- **Tiny native binary (~5 MB)**: Rust static analyzer + Tauri v2 native desktop window + embedded React/Mermaid/ELK UI compiled with LTO & strip.
+- **Instant offline architecture diagrams (~50 ms)**:
   - Respects `.gitignore`, ignores build/vendor/binary/sensitive files (`.env*`, keys, certificates).
   - Heuristic architectural ranking + 2-round multi-language static import & reference resolver (TypeScript/JavaScript/JSX/TSX, Python, Rust, Go, Java/Kotlin/Scala, C/C++, PHP, Ruby, C#, Swift).
   - Semantic **color-by-type** node classification (`Entry / UI`, `API / Pipeline`, `Core Logic`, `Storage / State`, `Worker / Stream`, `Shared / Config`) with an interactive filterable legend.
@@ -15,18 +15,20 @@ Zero LLM calls, zero external network requests, zero databases, zero API keys �
 - **IDE-style Local File Inspector**: click any box in the diagram, entry point, component, or evidence file to inspect the actual local file with multi-language syntax highlighting and line numbers.
 - **Interactive Canvas**: wide, vertically resizable canvas with pan, `Ctrl/⌘ + scroll` zoom, `Fit`, `1:1`, ELK edge-merging (`Bus`), fullscreen, hover edge/neighbor highlight, and Light/Dark themes.
 - **Exports**: high-resolution **PNG**, **SVG**, **Mermaid (`.mmd`)**, **Markdown architecture report (`.md`)**, and **Graph AST (`.json`)**.
-- **Headless CLI output**: pipe Mermaid, Markdown, or JSON straight to stdout without starting a server.
+- **Headless CLI output**: pipe Mermaid, Markdown, or JSON straight to stdout without opening a GUI window.
 
 ## Install
 
-### Download prebuilt binary (Linux x64)
+### Download prebuilt binary (Linux x64, ~5 MB)
+
+Requires standard Linux desktop libraries (`gtk3`, `webkit2gtk-4.1`).
 
 ```bash
 curl -fsSL https://github.com/pedrohenrikle/a8e/releases/latest/download/a8e-linux-x64 -o ~/.local/bin/a8e
 chmod +x ~/.local/bin/a8e
 ```
 
-### Build from source (requires [Bun](https://bun.sh))
+### Build from source (requires [Rust](https://rustup.rs) + [Bun](https://bun.sh))
 
 ```bash
 git clone https://github.com/pedrohenrikle/a8e.git
@@ -39,37 +41,35 @@ ln -sf "$(pwd)/bin/a8e" ~/.local/bin/a8e
 ## Usage
 
 ```bash
-# Analyze the current directory immediately and open the interactive diagram
+# Analyze the current directory immediately in the native desktop window
 a8e .
 
 # Analyze any local repository
 a8e /path/to/my-repo
 
-# Open the interactive UI to browse or load any local folder in-memory
+# Open the desktop app to browse or load any local folder in-memory
 a8e
 
-# Headless CLI output (zero HTTP server started)
+# Headless CLI output (runs natively in Rust, no window opened)
 a8e . --mermaid
 a8e . --markdown
 a8e . --json
-
-# Custom port or without auto-launching the browser
-a8e . --port 4000 --no-open
 ```
 
 ## Development
 
 ```bash
 bun install
-bun run dev        # Vite frontend + Bun API server
+bun run dev        # Browser dev mode (Vite + Bun API)
 bun run typecheck  # TypeScript check
-bun test           # Unit & end-to-end static pipeline tests
-bun run build      # Compile standalone binary to bin/a8e
+bun test           # Frontend/TS tests
+bun run test:rust  # Rust static analyzer unit tests
+bun run build      # Build frontend + Tauri v2 release binary to bin/a8e
 ```
 
 ## Credits
 
-Core static analysis, ranking heuristics, and deterministic Mermaid compilation concepts were inspired by [GitDiagram](https://github.com/ahmedkhaleel2004/gitdiagram), rebuilt from scratch as a 100% offline, stateless local binary.
+Core static analysis, ranking heuristics, and deterministic Mermaid compilation concepts were inspired by [GitDiagram](https://github.com/ahmedkhaleel2004/gitdiagram), rebuilt from scratch in Rust + Tauri v2 as a 100% offline, stateless native desktop app.
 
 ## License
 

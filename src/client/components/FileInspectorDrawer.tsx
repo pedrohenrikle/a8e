@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, Copy, FileCode2, Folder, Loader2, X } from "lucide-react";
+import {
+  fetchLocalInspectorFile,
+  type LocalInspectorResponse,
+} from "../lib/backend";
 import { highlightSourceLines } from "../lib/syntax-highlight";
 
 interface FileInspectorDrawerProps {
@@ -10,13 +14,7 @@ interface FileInspectorDrawerProps {
   onClose: () => void;
 }
 
-type InspectorData =
-  | { kind: "blob"; path: string; content: string; size?: number }
-  | {
-      kind: "tree";
-      path: string;
-      children: Array<{ name: string; kind: "blob" | "tree"; path: string }>;
-    };
+type InspectorData = LocalInspectorResponse;
 
 export function FileInspectorDrawer({
   filePath,
@@ -86,16 +84,7 @@ export function FileInspectorDrawer({
     setLoading(true);
     setError(null);
 
-    void fetch("/api/local-file", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rootPath, relativePath: filePath }),
-    })
-      .then(async (res) => {
-        const body = (await res.json()) as InspectorData & { error?: string };
-        if (!res.ok) throw new Error(body.error || `Failed (${res.status})`);
-        return body;
-      })
+    void fetchLocalInspectorFile(rootPath, filePath)
       .then((result) => {
         if (!cancelled) {
           setData(result);
@@ -105,7 +94,11 @@ export function FileInspectorDrawer({
       .catch((err: unknown) => {
         if (!cancelled) {
           setData(null);
-          setError(err instanceof Error ? err.message : "Could not load file.");
+          setError(
+            err instanceof Error
+              ? err.message
+              : String(err || "Could not load file."),
+          );
           setLoading(false);
         }
       });

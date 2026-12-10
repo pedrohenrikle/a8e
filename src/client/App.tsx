@@ -39,11 +39,14 @@ import { DiagramCanvas } from "./components/DiagramCanvas";
 import { DirectoryPickerModal } from "./components/DirectoryPickerModal";
 import { FileInspectorDrawer } from "./components/FileInspectorDrawer";
 import {
+  fetchServerConfig,
+  generateDiagramViaBackend,
+} from "./lib/backend";
+import {
   downloadTextFile,
   exportSvgAsPng,
   exportSvgFile,
 } from "./lib/export";
-import { streamLocalDiagram } from "./lib/sse-client";
 
 const MAX_UPLOAD_FILES = 1200;
 const MAX_UPLOAD_FILE_BYTES = 350_000;
@@ -122,7 +125,7 @@ export function App() {
     setInspectedFile(null);
 
     try {
-      await streamLocalDiagram(
+      await generateDiagramViaBackend(
         payload,
         (event) => {
           if (event.status === "complete") {
@@ -139,7 +142,7 @@ export function App() {
     } catch (err) {
       if (!controller.signal.aborted) {
         setError(
-          err instanceof Error ? err.message : "Diagram generation failed.",
+          err instanceof Error ? err.message : String(err || "Diagram generation failed."),
         );
       }
     } finally {
@@ -148,10 +151,9 @@ export function App() {
     }
   }, []);
 
-  // Load stateless server config; auto-generate immediately when CLI passed a target path (e.g. `a8e .`)
+  // Load stateless config; auto-generate immediately when CLI passed a target path (e.g. `a8e .`)
   useEffect(() => {
-    void fetch("/api/config")
-      .then((res) => res.json() as Promise<ServerConfigInfo>)
+    void fetchServerConfig()
       .then((cfg) => {
         setServerConfig(cfg);
         const initialPath = cfg.initialTargetPath || cfg.cwd;

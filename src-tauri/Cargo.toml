@@ -1,0 +1,33 @@
+[package]
+name = "a8e"
+version = "1.0.0"
+description = "100% offline, stateless local codebase architecture diagram visualizer"
+authors = ["Pedro Klein"]
+license = "MIT"
+edition = "2021"
+
+[lib]
+name = "a8e_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "a8e"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+once_cell = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

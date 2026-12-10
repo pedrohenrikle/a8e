@@ -11,7 +11,9 @@
     "build:web": "bunx vite build",
     "build:embed": "bun run scripts/embed-assets.ts",
     "build:bin": "bun run build:web && bun run build:embed && bun build --compile --minify --outfile bin/a8e src/cli.ts && bun run scripts/embed-assets.ts --reset",
-    "build": "bun run build:bin",
+    "build:tauri": "bun run build:web && cargo build --release --manifest-path src-tauri/Cargo.toml && mkdir -p bin && cp src-tauri/target/release/a8e bin/a8e",
+    "build": "bun run build:tauri",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "start": "NODE_ENV=production bun run src/cli.ts",
     "typecheck": "bunx tsc --noEmit",
     "test": "bun test"

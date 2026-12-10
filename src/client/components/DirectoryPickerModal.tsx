@@ -1,18 +1,12 @@
 import { useEffect, useState } from "react";
 import { ArrowUp, Check, Folder, Loader2, X } from "lucide-react";
+import { fetchBrowseDirs, type BrowseDirsResult } from "../lib/backend";
 
 interface DirectoryPickerModalProps {
   open: boolean;
   initialPath: string;
   onSelect: (dirPath: string) => void;
   onClose: () => void;
-}
-
-interface BrowseResult {
-  current: string;
-  parent: string | null;
-  directories: Array<{ name: string; path: string }>;
-  error?: string;
 }
 
 export function DirectoryPickerModal({
@@ -22,7 +16,7 @@ export function DirectoryPickerModal({
   onClose,
 }: DirectoryPickerModalProps) {
   const [current, setCurrent] = useState(initialPath);
-  const [data, setData] = useState<BrowseResult | null>(null);
+  const [data, setData] = useState<BrowseDirsResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,15 +24,15 @@ export function DirectoryPickerModal({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(
-        `/api/browse-dirs?path=${encodeURIComponent(targetPath)}`,
-      );
-      const body = (await res.json()) as BrowseResult;
-      if (!res.ok) throw new Error(body.error || "Cannot open directory.");
+      const body = await fetchBrowseDirs(targetPath);
       setData(body);
       setCurrent(body.current);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to list directory.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : String(err || "Failed to list directory."),
+      );
     } finally {
       setLoading(false);
     }
