@@ -19,7 +19,13 @@ Zero LLM calls, zero external network requests, zero databases, zero API keys â€
 
 ## Install
 
-Download from [GitHub Releases](https://github.com/pedrohenrikle/a8e/releases/latest):
+### Homebrew (macOS Apple Silicon, macOS Intel & Linux)
+
+```bash
+brew install pedrohenrikle/tap/a8e
+```
+
+Or download directly from [GitHub Releases](https://github.com/pedrohenrikle/a8e/releases/latest):
 
 ### Linux (x64)
 
