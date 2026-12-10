@@ -1,10 +1,9 @@
 import {
-  useEffect,
-  useLayoutEffect,
+  memo,
+  useCallback,
   useMemo,
   useRef,
   type CSSProperties,
-  type RefObject,
 } from "react";
 import {
   channelTrims,
@@ -22,7 +21,6 @@ import "./carved-diagram.css";
 interface CarvedDiagramProps {
   geometry: CarvedGeometry;
   hidden?: ReadonlySet<string>;
-  lampRef?: RefObject<HTMLElement | null>;
   reading?: boolean;
   onSelectFile?: (localPath: string) => void;
   onHoverTile?: (tile: CarvedTile | null) => void;
@@ -41,24 +39,14 @@ const ARROW_ICON = (
 );
 
 const LABEL_HALO = 2;
-const RISE_STEP_MS = 45;
-const RISE_START_MS = 30;
 
-const matches = (query: string) =>
-  typeof window !== "undefined" &&
-  typeof window.matchMedia === "function" &&
-  window.matchMedia(query).matches;
-
-export function CarvedDiagram({
+export const CarvedDiagram = memo(function CarvedDiagram({
   geometry,
   hidden,
-  lampRef,
   reading = true,
   onSelectFile,
   onHoverTile,
 }: CarvedDiagramProps) {
-  const planeRef = useRef<HTMLDivElement>(null);
-  const lampState = useRef({ x: 0.25, y: -0.4, tx: 0.25, ty: -0.4 });
   const inlays = useRef(new Map<string, SVGPathElement>());
   const tips = useRef(new Map<string, SVGPathElement>());
   const labelEls = useRef(new Map<string, HTMLSpanElement>());
@@ -135,134 +123,23 @@ export function CarvedDiagram({
     return map;
   }, [grooves]);
 
-  const light = (tileId: string, on: boolean) => {
-    const reduced = matches("(prefers-reduced-motion: reduce)");
-    const touching = byTile.get(tileId);
-    if (!touching?.length) return;
-    const pour: { inlay: SVGPathElement; tip: SVGPathElement; ms: number }[] =
-      [];
-
-    for (const groove of touching) {
-      const inlay = inlays.current.get(groove.id);
-      const tipEl = tips.current.get(groove.id);
-      if (!inlay || !tipEl) continue;
-      if (on && !reduced && typeof inlay.getTotalLength === "function") {
-        const length = inlay.getTotalLength();
-        const ms = Math.round(Math.min(700, 260 + length * 1.05));
-        const wasOn = inlay.dataset.on === "true";
-        inlay.style.transition = "none";
-        inlay.style.strokeDasharray = `${length} ${length}`;
-        inlay.style.strokeDashoffset = wasOn ? "0" : String(length);
-        pour.push({ inlay, tip: tipEl, ms });
-      } else if (!on) {
-        inlay.style.transition = "opacity 200ms ease";
-        tipEl.style.transitionDelay = "0ms";
+  // Zero-reflow hover highlight: toggles data-on only (CSS pathLength=1 animates GPU-side)
+  const light = useCallback(
+    (tileId: string, on: boolean) => {
+      const touching = byTile.get(tileId);
+      if (!touching?.length) return;
+      const flag = on ? "true" : "false";
+      for (const groove of touching) {
+        const inlay = inlays.current.get(groove.id);
+        if (inlay) inlay.dataset.on = flag;
+        const tipEl = tips.current.get(groove.id);
+        if (tipEl) tipEl.dataset.on = flag;
+        const label = labelEls.current.get(groove.id);
+        if (label) label.dataset.on = flag;
       }
-      inlay.dataset.on = String(on);
-      tipEl.dataset.on = String(on);
-      const label = labelEls.current.get(groove.id);
-      if (label) label.dataset.on = String(on);
-    }
-
-    if (pour.length) {
-      void planeRef.current?.offsetWidth;
-      for (const { inlay, tip: tipEl, ms } of pour) {
-        inlay.style.transition = `stroke-dashoffset ${ms}ms cubic-bezier(0.33, 1, 0.68, 1), opacity 100ms ease`;
-        inlay.style.strokeDashoffset = "0";
-        tipEl.style.transitionDelay = `${Math.round(ms * 0.55)}ms`;
-      }
-    }
-  };
-
-  // Staggered rise animation from entry outward
-  useLayoutEffect(() => {
-    const plane = planeRef.current;
-    if (!plane || matches("(prefers-reduced-motion: reduce)")) return;
-    const keys = [...plane.querySelectorAll<HTMLElement>(".e6-tile")];
-    plane.dataset.flat = "true";
-    for (const key of keys) {
-      const depth = Number(key.dataset.depth ?? 0);
-      key.style.transitionDelay = `${depth * RISE_STEP_MS + RISE_START_MS}ms`;
-    }
-    let second = 0;
-    const first = requestAnimationFrame(() => {
-      second = requestAnimationFrame(() => {
-        plane.dataset.flat = "false";
-      });
-    });
-    const clear = window.setTimeout(() => {
-      for (const key of keys) key.style.transitionDelay = "";
-    }, 1100);
-    return () => {
-      cancelAnimationFrame(first);
-      cancelAnimationFrame(second);
-      clearTimeout(clear);
-      for (const key of keys) key.style.transitionDelay = "";
-      plane.dataset.flat = "false";
-    };
-  }, [geometry]);
-
-  // Subtle directional lamp shadows following pointer
-  useEffect(() => {
-    const plane = planeRef.current;
-    if (!plane) return;
-    const fine = matches("(hover: hover) and (pointer: fine)");
-    const reduced = matches("(prefers-reduced-motion: reduce)");
-    if (!fine || reduced) return;
-    const frame = () => lampRef?.current ?? plane;
-    const keys = [...plane.querySelectorAll<HTMLElement>(".e6-tile")];
-    const state = lampState.current;
-    let raf = 0;
-
-    const update = () => {
-      const box = frame().getBoundingClientRect();
-      if (box.width <= 0 || box.height <= 0) return;
-      const lx = box.left + state.x * box.width;
-      const ly = box.top + state.y * box.height;
-      const planeBox = plane.getBoundingClientRect();
-      for (const key of keys) {
-        const cx = planeBox.left + key.offsetLeft + key.offsetWidth / 2;
-        const cy = planeBox.top + key.offsetTop + key.offsetHeight / 2;
-        const length = Math.hypot(cx - lx, cy - ly) || 1;
-        let ux = (cx - lx) / length;
-        let uy = Math.max((cy - ly) / length, 0.35);
-        const m = Math.hypot(ux, uy);
-        ux /= m;
-        uy /= m;
-        key.style.setProperty("--lx", (ux * 1.1).toFixed(3));
-        key.style.setProperty("--ly", (uy * 1.1).toFixed(3));
-      }
-      const target = frame();
-      target.style.setProperty("--e6-lamp-x", `${(state.x * 100).toFixed(1)}%`);
-      target.style.setProperty("--e6-lamp-y", `${(state.y * 100).toFixed(1)}%`);
-    };
-
-    const tick = () => {
-      state.x += (state.tx - state.x) * 0.08;
-      state.y += (state.ty - state.y) * 0.08;
-      update();
-      raf =
-        Math.abs(state.tx - state.x) + Math.abs(state.ty - state.y) > 0.002
-          ? requestAnimationFrame(tick)
-          : 0;
-    };
-
-    const onMove = (event: PointerEvent) => {
-      if (event.pointerType !== "mouse") return;
-      const box = frame().getBoundingClientRect();
-      if (box.width <= 0 || box.height <= 0) return;
-      state.tx = (event.clientX - box.left) / box.width;
-      state.ty = Math.min((event.clientY - box.top) / box.height - 0.55, 0.2);
-      if (!raf) raf = requestAnimationFrame(tick);
-    };
-
-    update();
-    window.addEventListener("pointermove", onMove, { passive: true });
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      cancelAnimationFrame(raf);
-    };
-  }, [geometry, lampRef]);
+    },
+    [byTile],
+  );
 
   const isHidden = (id: string) => hidden?.has(id) ?? false;
 
@@ -286,31 +163,33 @@ export function CarvedDiagram({
     return map;
   }, [pockets, tiles]);
 
-  const pocketOf = (box: { x: number; y: number; w: number; h: number }) => {
-    const cx = box.x + box.w / 2;
-    const cy = box.y + box.h / 2;
-    let found: (typeof pockets)[number] | undefined;
-    for (const pocket of pockets) {
-      if (
-        !isHidden(pocket.id) &&
-        cx > pocket.x &&
-        cx < pocket.x + pocket.w &&
-        cy > pocket.y &&
-        cy < pocket.y + pocket.h &&
-        (!found || pocket.w * pocket.h < found.w * found.h)
-      ) {
-        found = pocket;
+  const labelPockets = useMemo(() => {
+    const map = new Map<string, string | undefined>();
+    for (const label of labels) {
+      const cx = label.x + label.w / 2;
+      const cy = label.y + label.h / 2;
+      let found: (typeof pockets)[number] | undefined;
+      for (const pocket of pockets) {
+        if (
+          cx > pocket.x &&
+          cx < pocket.x + pocket.w &&
+          cy > pocket.y &&
+          cy < pocket.y + pocket.h &&
+          (!found || pocket.w * pocket.h < found.w * found.h)
+        ) {
+          found = pocket;
+        }
       }
+      if (found) map.set(label.id, found.id);
     }
-    return found;
-  };
+    return map;
+  }, [labels, pockets]);
 
   const tipAt = (groove: CarvedGroove) =>
     `translate(${(groove.tip.x + 0.5).toFixed(1)} ${(groove.tip.y + 0.9).toFixed(1)}) rotate(${groove.tip.angle.toFixed(1)})`;
 
   return (
     <div
-      ref={planeRef}
       className="e6-plane"
       data-reading={reading || undefined}
       style={
@@ -423,6 +302,7 @@ export function CarvedDiagram({
                   else inlays.current.delete(groove.id);
                 }}
                 d={shafts.get(groove.id)?.inlay}
+                pathLength={1}
                 className="e6-inlay"
                 data-ghost={isHidden(groove.id) || undefined}
                 fill="none"
@@ -451,8 +331,9 @@ export function CarvedDiagram({
         </svg>
 
         {labels.map((label) => {
-          const pocket = pocketOf(label);
-          const pocketTone = pocket ? toneOf.get(pocket.id) : undefined;
+          const pocketId = labelPockets.get(label.id);
+          const visiblePocket = pocketId && !isHidden(pocketId);
+          const pocketTone = visiblePocket ? toneOf.get(pocketId) : undefined;
           return (
             <span
               key={label.id}
@@ -461,7 +342,7 @@ export function CarvedDiagram({
                 else labelEls.current.delete(label.id);
               }}
               className={`e6-label ${pocketTone ?? ""}`}
-              data-surface={pocket ? "pocket" : undefined}
+              data-surface={visiblePocket ? "pocket" : undefined}
               data-ghost={isHidden(label.id) || undefined}
               style={{ left: label.x, top: label.y, width: label.w }}
             >
@@ -582,4 +463,4 @@ export function CarvedDiagram({
       </div>
     </div>
   );
-}
+});

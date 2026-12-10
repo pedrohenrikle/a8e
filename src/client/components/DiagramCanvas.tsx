@@ -60,6 +60,40 @@ function getViewerMeasure(): Promise<Measure> {
   return sharedMeasurePromise;
 }
 
+/** Isolated hover status bar so hovering tiles NEVER re-renders DiagramCanvas or CarvedDiagram */
+function HoverStatusBar({
+  fullscreen,
+  registerSetter,
+}: {
+  fullscreen: boolean;
+  registerSetter: (fn: (tile: CarvedTile | null) => void) => void;
+}) {
+  const [tile, setTile] = useState<CarvedTile | null>(null);
+  useEffect(() => {
+    registerSetter(setTile);
+  }, [registerSetter]);
+
+  return (
+    <div className="diagram-hover-bar">
+      {tile?.localPath ? (
+        <>
+          <FileCode2 size={14} />
+          <span>{tile.title} · </span>
+          <code>{tile.localPath}</code>
+          <span>(click to inspect)</span>
+        </>
+      ) : tile ? (
+        <span>{tile.title} (external entry actor)</span>
+      ) : (
+        <span>
+          Click any raised module key to inspect local file · Drag to pan ·{" "}
+          {fullscreen ? "Scroll" : "Ctrl/⌘ + Scroll"} to zoom
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function DiagramCanvas({
   mermaidSource,
   isDark,
@@ -68,19 +102,51 @@ export function DiagramCanvas({
   geometryRef,
 }: DiagramCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const zoomLabelRef = useRef<HTMLSpanElement>(null);
+  const hoverSetterRef = useRef<(tile: CarvedTile | null) => void>(() => {});
+
   const [layout, setLayout] = useState<CarvedLayout | null>(null);
   const [measure, setMeasure] = useState<Measure | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [rendering, setRendering] = useState<boolean>(true);
   const [mergeEdges, setMergeEdges] = useState<boolean>(false);
   const [fullscreen, setFullscreen] = useState<boolean>(false);
-  const [hoveredTile, setHoveredTile] = useState<CarvedTile | null>(null);
   const [activePocketId, setActivePocketId] = useState<string | null>(null);
   const [pinnedPocketId, setPinnedPocketId] = useState<string | null>(null);
 
-  const [transform, setTransform] = useState({ x: 24, y: 24, scale: 1 });
-  const transformRef = useRef(transform);
-  transformRef.current = transform;
+  // Imperative GPU transform state — zero React re-renders during pan & zoom
+  const transformRef = useRef({ x: 24, y: 24, scale: 1 });
+  const rafRef = useRef<number>(0);
+
+  const flushTransform = useCallback(() => {
+    rafRef.current = 0;
+    const { x, y, scale } = transformRef.current;
+    const stage = stageRef.current;
+    if (stage) {
+      stage.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(4)})`;
+    }
+    const label = zoomLabelRef.current;
+    if (label) {
+      label.textContent = `${Math.round(scale * 100)}%`;
+    }
+  }, []);
+
+  const scheduleTransform = useCallback(
+    (next: { x: number; y: number; scale: number }) => {
+      transformRef.current = next;
+      if (!rafRef.current) {
+        rafRef.current = requestAnimationFrame(flushTransform);
+      }
+    },
+    [flushTransform],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
 
   const dragRef = useRef<{
     active: boolean;
@@ -99,7 +165,6 @@ export function DiagramCanvas({
     origX: 0,
     origY: 0,
   });
-  const [dragging, setDragging] = useState(false);
 
   // Initialize shared text measurer once
   useEffect(() => {
@@ -220,8 +285,9 @@ export function DiagramCanvas({
     );
     const x = (vw - sw * scale) / 2;
     const y = Math.max(12, (vh - sh * scale) / 2);
-    setTransform({ x, y, scale });
-  }, [geometry]);
+    transformRef.current = { x, y, scale };
+    flushTransform();
+  }, [geometry, flushTransform]);
 
   useEffect(() => {
     if (!geometry) return;
@@ -247,7 +313,9 @@ export function DiagramCanvas({
   useEffect(() => {
     if (!fullscreen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setFullscreen(false);
+      if (e.key === "Escape" && !document.querySelector(".overlay-backdrop")) {
+        setFullscreen(false);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -270,7 +338,7 @@ export function DiagramCanvas({
         Math.min(MAX_SCALE, cur.scale * factor),
       );
       const ratio = nextScale / cur.scale;
-      setTransform({
+      scheduleTransform({
         scale: nextScale,
         x: pointerX - (pointerX - cur.x) * ratio,
         y: pointerY - (pointerY - cur.y) * ratio,
@@ -279,7 +347,7 @@ export function DiagramCanvas({
 
     viewport.addEventListener("wheel", onWheel, { passive: false });
     return () => viewport.removeEventListener("wheel", onWheel);
-  }, [fullscreen]);
+  }, [fullscreen, scheduleTransform]);
 
   const stepZoom = (factor: number) => {
     const viewport = viewportRef.current;
@@ -292,7 +360,7 @@ export function DiagramCanvas({
       Math.min(MAX_SCALE, cur.scale * factor),
     );
     const ratio = nextScale / cur.scale;
-    setTransform({
+    scheduleTransform({
       scale: nextScale,
       x: cx - (cx - cur.x) * ratio,
       y: cy - (cy - cur.y) * ratio,
@@ -319,24 +387,24 @@ export function DiagramCanvas({
     const dy = e.clientY - drag.startY;
     if (!drag.moved && Math.hypot(dx, dy) > 4) {
       drag.moved = true;
-      setDragging(true);
+      viewportRef.current?.classList.add("dragging");
       if (!e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.setPointerCapture(e.pointerId);
       }
     }
     if (!drag.moved) return;
-    setTransform((prev) => ({
-      ...prev,
+    scheduleTransform({
+      ...transformRef.current,
       x: drag.origX + dx,
       y: drag.origY + dy,
-    }));
+    });
   };
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag.active || drag.pointerId !== e.pointerId) return;
     drag.active = false;
-    setDragging(false);
+    viewportRef.current?.classList.remove("dragging");
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
@@ -348,6 +416,17 @@ export function DiagramCanvas({
       onSelectFile(localPath);
     },
     [onSelectFile],
+  );
+
+  const handleHoverTile = useCallback((tile: CarvedTile | null) => {
+    hoverSetterRef.current(tile);
+  }, []);
+
+  const registerHoverSetter = useCallback(
+    (fn: (tile: CarvedTile | null) => void) => {
+      hoverSetterRef.current = fn;
+    },
+    [],
   );
 
   return (
@@ -398,8 +477,8 @@ export function DiagramCanvas({
           <button type="button" onClick={() => stepZoom(1.2)} title="Zoom in">
             <ZoomIn size={15} />
           </button>
-          <span className="zoom-label">
-            {Math.round(transform.scale * 100)}%
+          <span ref={zoomLabelRef} className="zoom-label">
+            100%
           </span>
           <button
             type="button"
@@ -417,7 +496,9 @@ export function DiagramCanvas({
           </button>
           <button
             type="button"
-            onClick={() => setTransform((prev) => ({ ...prev, scale: 1 }))}
+            onClick={() =>
+              scheduleTransform({ ...transformRef.current, scale: 1 })
+            }
             title="Reset zoom to 100%"
           >
             1:1
@@ -442,7 +523,7 @@ export function DiagramCanvas({
 
       <div
         ref={viewportRef}
-        className={`diagram-viewport e6-slab-viewport ${dragging ? "dragging" : ""}`}
+        className="diagram-viewport e6-slab-viewport"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -460,43 +541,24 @@ export function DiagramCanvas({
           </div>
         )}
         {geometry && (
-          <div
-            className="diagram-stage"
-            style={{
-              transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`,
-            }}
-          >
+          <div ref={stageRef} className="diagram-stage">
             <div ref={svgContainerRef}>
               <CarvedDiagram
                 geometry={geometry}
                 hidden={hiddenIds}
-                lampRef={viewportRef}
                 reading
                 onSelectFile={handleTileSelect}
-                onHoverTile={setHoveredTile}
+                onHoverTile={handleHoverTile}
               />
             </div>
           </div>
         )}
       </div>
 
-      <div className="diagram-hover-bar">
-        {hoveredTile?.localPath ? (
-          <>
-            <FileCode2 size={14} />
-            <span>{hoveredTile.title} · </span>
-            <code>{hoveredTile.localPath}</code>
-            <span>(click to inspect)</span>
-          </>
-        ) : hoveredTile ? (
-          <span>{hoveredTile.title} (external entry actor)</span>
-        ) : (
-          <span>
-            Click any raised module key to inspect local file · Drag to pan ·{" "}
-            {fullscreen ? "Scroll" : "Ctrl/⌘ + Scroll"} to zoom
-          </span>
-        )}
-      </div>
+      <HoverStatusBar
+        fullscreen={fullscreen}
+        registerSetter={registerHoverSetter}
+      />
     </div>
   );
 }

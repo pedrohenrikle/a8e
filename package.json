@@ -1,6 +1,6 @@
 {
   "name": "a8e",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "description": "100% offline, stateless local codebase architecture diagram visualizer (Rust + Tauri v2)",
@@ -8,7 +8,7 @@
     "dev": "bunx tauri dev",
     "dev:web": "bunx vite",
     "build:web": "bunx vite build",
-    "build": "bun run build:web && cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml && mkdir -p bin && cp src-tauri/target/release/a8e bin/a8e",
+    "build": "bun run build:web && cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml && mkdir -p bin && cp src-tauri/target/release/a8e bin/a8e.tmp && mv -f bin/a8e.tmp bin/a8e",
     "typecheck": "bunx tsc --noEmit",
     "test:ui": "bun test",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",

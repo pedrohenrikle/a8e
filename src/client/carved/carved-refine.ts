@@ -22,14 +22,14 @@ import {
 export const CANVAS_PAD = 24;
 export const VIEWER_TEXT = 1.08;
 
-const CARVE_SCALES = [0.9, 0.8, 0.72, 0.66, 0.6];
+const CARVE_SCALES = [0.85, 0.72, 0.62];
 const FILE_PAD = 38;
 const FOLDED_FILE_PAD = 26;
 const LABEL_END_ROOM = 12;
 const LABEL_STEP = 6;
 const LABEL_REACH = 72;
 const LABEL_TRUNK_REACH = 18;
-const SPREAD_ROUNDS = 24;
+const SPREAD_ROUNDS = 12;
 const ROW_SLACK = 12;
 const KEY_SIDES = 24;
 const FILE_ICON = 14;

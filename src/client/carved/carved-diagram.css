@@ -1,15 +1,10 @@
-@property --e6-h {
-  syntax: "<number>";
-  inherits: true;
-  initial-value: 1;
-}
-
-/* E6 Carved Diagram tokens — Light (soft lavender slab) & Dark */
+/* E6 Carved Diagram tokens — Light (soft lavender slab) & Dark
+   Optimized for silky 60-120fps GPU compositing in WebKitGTK / WKWebView / WebView2 */
 :root {
   --e6-slab: #f3e9fe;
-  --e6-slab-hi: #f8f2ff;
-  --e6-slab-lo: #efe4fd;
-  --e6-pocket: #ebe0fa;
+  --e6-slab-hi: #f9f4ff;
+  --e6-slab-lo: #ece1fb;
+  --e6-pocket: #eae0f9;
   --e6-tile-top: #fdfbff;
   --e6-tile-bot: #f3edfb;
   --e6-ink: #16101e;
@@ -18,28 +13,27 @@
   --e6-edge: rgba(58, 26, 100, 0.14);
   --e6-shade: 52, 22, 94;
   --e6-shade-a: 1;
-  --e6-lip: rgba(255, 255, 255, 0.95);
+  --e6-lip: rgba(255, 255, 255, 0.92);
   --e6-groove: rgba(66, 34, 110, 0.36);
   --e6-groove-floor: rgba(66, 34, 110, 0.085);
-  --e6-groove-hi: rgba(255, 255, 255, 0.95);
+  --e6-groove-hi: rgba(255, 255, 255, 0.92);
   --e6-groove-ink: rgb(66, 34, 110);
   --e6-groove-a: 0.36;
   --e6-groove-floor-ink: rgb(66, 34, 110);
   --e6-groove-floor-a: 0.085;
   --e6-groove-hi-ink: #ffffff;
-  --e6-groove-hi-a: 0.95;
+  --e6-groove-hi-a: 0.9;
   --e6-inlay: #9333ea;
   --e6-label-surface: var(--e6-slab);
   --e6-font: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --e6-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
   --e6-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --e6-grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .2  0 0 0 0 .08  0 0 0 0 .36  0 0 0 .18 -.08'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
 }
 
 :root[data-theme="dark"] {
   --e6-slab: #1e1a27;
-  --e6-slab-hi: #252030;
-  --e6-slab-lo: #1a1722;
+  --e6-slab-hi: #272134;
+  --e6-slab-lo: #191622;
   --e6-pocket: #17151d;
   --e6-tile-top: #2e2a38;
   --e6-tile-bot: #26222f;
@@ -48,7 +42,7 @@
   --e6-muted: #958ca3;
   --e6-edge: rgba(0, 0, 0, 0.55);
   --e6-shade: 0, 0, 0;
-  --e6-shade-a: 2.6;
+  --e6-shade-a: 2.2;
   --e6-lip: rgba(255, 255, 255, 0.1);
   --e6-groove: rgba(206, 190, 232, 0.42);
   --e6-groove-floor: rgba(0, 0, 0, 0.42);
@@ -61,26 +55,31 @@
   --e6-groove-hi-a: 0.55;
   --e6-inlay: #c084fc;
   --e6-label-surface: var(--e6-slab);
-  --e6-grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .86  0 0 0 0 .8  0 0 0 0 1  0 0 0 .12 -.055'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
 }
 
-/* Viewport background styled like E6 lit lavender slab */
+/* Clean GPU-friendly radial glow background (no CPU-heavy SVG feTurbulence filter) */
 .diagram-viewport.e6-slab-viewport {
   background:
     radial-gradient(
-      900px 620px at var(--e6-lamp-x, 30%) var(--e6-lamp-y, 15%),
+      960px 620px at 32% 14%,
       var(--e6-slab-hi),
-      transparent 70%
+      transparent 72%
     ),
-    var(--e6-grain),
     linear-gradient(180deg, var(--e6-slab), var(--e6-slab-lo));
+  contain: layout paint style;
+}
+
+.diagram-viewport.dragging .diagram-stage {
+  will-change: transform;
+}
+
+.diagram-viewport.dragging .e6-plane {
+  pointer-events: none;
 }
 
 .e6-plane {
   position: relative;
   --t: var(--carve-text, 1);
-  --lx: 0.45;
-  --ly: 1;
   --tone-face: 10%;
   --tone-base: 19%;
   --tone-floor: #f7f4fb;
@@ -88,6 +87,7 @@
   font-family: var(--e6-font);
   user-select: none;
   -webkit-user-select: none;
+  contain: layout style;
 }
 
 :root[data-theme="dark"] .e6-plane {
@@ -116,13 +116,11 @@
   border-radius: 20px;
   background: var(--e6-pocket);
   box-shadow:
-    inset calc(var(--lx) * 1.5px) calc(var(--ly) * 3px) 3px
-      rgba(var(--e6-shade), calc(0.1 * var(--e6-shade-a))),
-    inset calc(var(--lx) * 4px) calc(var(--ly) * 9px) 14px -4px
-      rgba(var(--e6-shade), calc(0.12 * var(--e6-shade-a))),
-    inset 0 0 0 1px rgba(var(--e6-shade), 0.07),
-    calc(var(--lx) * 0.6px) calc(var(--ly) * 1px) 0 var(--e6-lip);
-  transition: opacity 250ms ease;
+    inset 1px 3px 6px rgba(var(--e6-shade), calc(0.11 * var(--e6-shade-a))),
+    inset 0 0 0 1px rgba(var(--e6-shade), 0.08),
+    0 1px 0 var(--e6-lip);
+  transition: opacity 180ms ease;
+  contain: layout style;
 }
 
 .e6-group-name {
@@ -136,7 +134,6 @@
   text-transform: uppercase;
   white-space: nowrap;
   color: var(--e6-muted);
-  text-shadow: 0 1px 0 var(--e6-lip);
 }
 
 /* ───── engraved channels ───── */
@@ -172,14 +169,21 @@
   stroke: var(--e6-groove-ink);
 }
 
+/* Pure CSS pathLength=1 animated channel pour — zero JS layout reflow */
 .e6-inlay {
   stroke: var(--e6-inlay);
+  stroke-dasharray: 1 1;
+  stroke-dashoffset: 1;
   opacity: 0;
-  transition: opacity 180ms ease;
+  transition: opacity 160ms ease;
 }
 
 .e6-inlay[data-on="true"] {
   opacity: 1;
+  stroke-dashoffset: 0;
+  transition:
+    stroke-dashoffset 340ms cubic-bezier(0.33, 1, 0.68, 1),
+    opacity 90ms ease;
 }
 
 .e6-head {
@@ -194,6 +198,7 @@
 
 .e6-tip[data-on="true"] {
   opacity: 1;
+  transition: opacity 120ms ease 160ms;
 }
 
 .e6-plane[data-reading="true"] {
@@ -257,9 +262,8 @@
   white-space: nowrap;
   text-align: center;
   color: var(--e6-muted);
-  text-shadow: 0 1px 0 var(--e6-lip);
   pointer-events: none;
-  transition: color 150ms ease, opacity 150ms ease;
+  transition: color 140ms ease, opacity 140ms ease;
 }
 
 .e6-label[data-surface="pocket"] {
@@ -271,7 +275,7 @@
   font-weight: 600;
 }
 
-/* ───── raised tactile keys (module tiles) ───── */
+/* ───── raised tactile keys (module tiles) — streamlined 4-layer GPU shadow ───── */
 .e6-tile {
   position: absolute;
   display: flex;
@@ -290,25 +294,13 @@
   --tile-side: color-mix(in srgb, var(--tile-bot), rgb(var(--e6-shade)) 13%);
   background: linear-gradient(180deg, var(--tile-top), var(--tile-bot));
   box-shadow:
-    inset calc(var(--lx) * -0.7px) calc(var(--ly) * -0.9px) 0 var(--e6-lip),
-    inset calc(var(--lx) * 1.5px * var(--e6-h))
-      calc(var(--ly) * 2.5px * var(--e6-h)) 0 rgba(var(--e6-shade), 0.045),
+    inset 0 1px 0 var(--e6-lip),
     0 0 0 1px var(--ring, var(--e6-edge)),
-    0 calc(2.5px * var(--e6-h)) 0 0 var(--tile-side),
-    0 calc(2.5px * var(--e6-h)) 0 1px var(--e6-edge),
-    calc(var(--lx) * 0.6px * var(--e6-h)) calc(var(--ly) * 1px * var(--e6-h))
-      calc(1px * var(--e6-h))
-      rgba(var(--e6-shade), calc(0.2 * var(--e6-shade-a))),
-    calc(var(--lx) * 2px * var(--e6-h)) calc(var(--ly) * 3px * var(--e6-h))
-      calc(5px * var(--e6-h))
-      rgba(var(--e6-shade), calc(0.12 * var(--e6-shade-a))),
-    calc(var(--lx) * 9px * var(--e6-h)) calc(var(--ly) * 13px * var(--e6-h))
-      calc(18px * var(--e6-h)) calc(-4px * var(--e6-h))
-      rgba(var(--e6-shade), calc(0.17 * var(--e6-shade-a)));
+    0 2.5px 0 0 var(--tile-side),
+    2px 6px 10px -2px rgba(var(--e6-shade), calc(0.18 * var(--e6-shade-a)));
   transition:
-    --e6-h 500ms var(--e6-ease-out),
-    color 150ms ease,
-    opacity 250ms ease;
+    transform 140ms var(--e6-ease-out),
+    opacity 180ms ease;
 }
 
 .e6-tile.e6-clickable {
@@ -349,7 +341,7 @@
   height: calc(9px * var(--t));
   opacity: 0;
   transform: translate(-2px, 2px);
-  transition: opacity 150ms ease, transform 200ms var(--e6-ease-out);
+  transition: opacity 140ms ease, transform 160ms var(--e6-ease-out);
 }
 
 .e6-wrap b {
@@ -459,11 +451,6 @@
   color: color-mix(in oklab, var(--e6-ink-2), var(--hue) 62%);
 }
 
-.e6-plane[data-flat="true"] .e6-tile {
-  --e6-h: 0;
-  transition: none;
-}
-
 .e6-plane [data-ghost="true"] {
   opacity: 0.14 !important;
   pointer-events: none;
@@ -471,9 +458,8 @@
 
 @media (hover: hover) and (pointer: fine) {
   .e6-tile.e6-clickable:hover {
-    --e6-h: 1.6;
-    --ring: color-mix(in srgb, var(--e6-inlay) 60%, transparent);
-    transform: translateY(-1px);
+    --ring: color-mix(in srgb, var(--e6-inlay) 65%, transparent);
+    transform: translateY(-1.5px);
   }
 
   .e6-tile.e6-clickable:hover small svg {
@@ -482,14 +468,12 @@
   }
 
   .e6-tile.e6-clickable:active {
-    --e6-h: 0.25 !important;
     transform: translateY(1.5px) !important;
-    transition: --e6-h 80ms ease;
   }
 }
 
 .e6-tile.e6-clickable:focus-visible {
-  --ring: color-mix(in srgb, var(--e6-inlay) 60%, transparent);
+  --ring: color-mix(in srgb, var(--e6-inlay) 65%, transparent);
   outline: 2px solid var(--e6-inlay);
   outline-offset: 3px;
 }
