@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "a8e"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "chrono",
  "once_cell",

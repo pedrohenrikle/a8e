@@ -1,5 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import {
+  carveLayout,
+  cutPathAroundBoxes,
+  roundedPath,
+  type Measure,
+} from "../src/client/carved/carved-geometry";
+import {
+  mermaidNodeLabels,
+  pathCorners,
+  splitNodeLines,
+  type CarvedLayout,
+} from "../src/client/carved/carved-layout";
+import {
   decodeLocalClickHref,
   sanitizeMermaidSourceForRender,
 } from "../src/client/lib/mermaid-renderer";
@@ -113,5 +125,106 @@ describe("Mermaid source sanitization & local link decoding", () => {
     expect(decodeLocalClickHref("#local-file/src/client/App.tsx")).toBe(
       "src/client/App.tsx",
     );
+  });
+});
+
+describe("E6 Carved diagram geometry", () => {
+  test("parses Mermaid node title + [filename] lines cleanly", () => {
+    const src = [
+      "flowchart TD",
+      '  node_app["App Shell<br/>[App.tsx]"]',
+      '  node_actor(("Local Developer"))',
+    ].join("\n");
+    const parsed = mermaidNodeLabels(src);
+    expect(splitNodeLines(parsed.get("node_app") ?? [])).toEqual({
+      title: "App Shell",
+      detail: null,
+      file: "App.tsx",
+    });
+    expect(splitNodeLines(parsed.get("node_actor") ?? [])).toEqual({
+      title: "Local Developer",
+      detail: null,
+      file: null,
+    });
+  });
+
+  test("rounds orthogonal corners and cuts channel paths around labels", () => {
+    const pts = pathCorners("M0,0 L0,100 L120,100");
+    expect(pts.length).toBe(3);
+    const rounded = roundedPath(pts, 9);
+    expect(rounded).toContain("Q0.0,100.0");
+
+    const cut = cutPathAroundBoxes("M0,50 L200,50", [
+      { x: 80, y: 40, w: 40, h: 20, rx: 5 },
+    ]);
+    expect(cut).toContain("M0.0,50.0L80.0,50.0");
+    expect(cut).toContain("M120.0,50.0L200.0,50.0");
+  });
+
+  test("carves pockets, tiles, grooves, and labels from extracted layout", () => {
+    const layout: CarvedLayout = {
+      viewBox: { x: 0, y: 0, w: 500, h: 400 },
+      groups: [
+        { id: "group_ui", label: "Interactive UI", x: 40, y: 180, w: 260, h: 140 },
+      ],
+      nodes: [
+        {
+          id: "node_actor",
+          title: "Local Developer",
+          detail: null,
+          file: null,
+          localPath: null,
+          tone: "toneIndigo",
+          shape: "circle",
+          x: 120,
+          y: 10,
+          w: 76,
+          h: 76,
+        },
+        {
+          id: "node_app",
+          title: "App Shell",
+          detail: null,
+          file: "App.tsx",
+          localPath: "src/client/App.tsx",
+          tone: "toneMint",
+          shape: "rect",
+          x: 80,
+          y: 220,
+          w: 160,
+          h: 56,
+        },
+      ],
+      edges: [
+        {
+          id: "L_node_actor_node_app_0",
+          from: "node_actor",
+          to: "node_app",
+          d: "M158,86 L158,220",
+        },
+      ],
+      labels: [
+        {
+          id: "L_node_actor_node_app_0",
+          text: "launches a8e",
+          x: 118,
+          y: 120,
+          w: 80,
+          h: 16,
+        },
+      ],
+    };
+    const mockMeasure: Measure = Object.assign(
+      (text: string) => text.length * 7,
+      { size: 1 },
+    );
+    const carved = carveLayout(layout, { scale: 1, measure: mockMeasure });
+    expect(carved.pockets.length).toBe(1);
+    expect(carved.pockets[0]?.members).toEqual(["node_app"]);
+    expect(carved.tiles.length).toBe(2);
+    expect(carved.tiles[0]?.round).toBe(true);
+    expect(carved.tiles[1]?.localPath).toBe("src/client/App.tsx");
+    expect(carved.grooves.length).toBe(1);
+    expect(carved.labels.length).toBe(1);
   });
 });

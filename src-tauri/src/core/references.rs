@@ -36,6 +36,9 @@ static RUST_PATH_RE: Lazy<Regex> =
 static RUST_MOD_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?m)^[\t ]*(?:pub(?:\([^)]*\))?[\t ]+)?mod[\t ]+([A-Za-z_]\w*)[\t ]*;").unwrap()
 });
+static RUST_USE_LINE_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?m)^[\t ]*(?:pub(?:\([^)]*\))?[\t ]+)?use[\t ]+([A-Za-z_]\w*)::([^;]+);").unwrap()
+});
 static GO_SINGLE_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"(?m)^[\t ]*import[\t ]*(?:[\w.]+[\t ]+)?"([^"\n]+)""#).unwrap());
 static GO_BLOCK_RE: Lazy<Regex> =
@@ -447,6 +450,49 @@ impl ReferenceResolver {
             if let Some(file) = module_file(&self_dir, &[&caps[1]]) {
                 if seen.insert(file.clone()) {
                     out.push(file);
+                }
+            }
+        }
+
+        // Resolve binary -> sibling lib crate imports (e.g. `use my_crate_lib::core::analyzer::...` or `use my_crate_lib::{run_gui}`)
+        let sibling_lib = if crate_root.is_empty() {
+            "lib.rs".to_string()
+        } else {
+            format!("{}/lib.rs", crate_root)
+        };
+        let has_sibling_lib = self.blobs.contains(&sibling_lib) && sibling_lib != path;
+        if has_sibling_lib {
+            for caps in RUST_USE_LINE_RE.captures_iter(text) {
+                let first = &caps[1];
+                if matches!(first, "std" | "core" | "alloc" | "crate" | "super" | "self") {
+                    continue;
+                }
+                let rest = caps[2].trim();
+                let before_brace = rest.split('{').next().unwrap_or(rest).trim_end_matches("::");
+                let segs: Vec<&str> = before_brace
+                    .split("::")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && *s != "*")
+                    .collect();
+                if segs.is_empty() {
+                    // e.g. `use my_lib::{run_gui, APP_VERSION};` -> points directly to sibling lib.rs
+                    if seen.insert(sibling_lib.clone()) {
+                        out.push(sibling_lib.clone());
+                    }
+                } else {
+                    let mut matched = false;
+                    for len in (1..=segs.len()).rev() {
+                        if let Some(file) = module_file(&crate_root, &segs[..len]) {
+                            if file != path && seen.insert(file.clone()) {
+                                out.push(file);
+                            }
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if !matched && rest.starts_with('{') && seen.insert(sibling_lib.clone()) {
+                        out.push(sibling_lib.clone());
+                    }
                 }
             }
         }

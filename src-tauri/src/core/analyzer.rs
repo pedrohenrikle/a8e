@@ -23,7 +23,7 @@ const MAX_CORE_MODULES: usize = 18;
 const MAX_STATIC_NODES: usize = 22;
 const MAX_STATIC_GROUPS: usize = 6;
 const MAX_STATIC_EDGES: usize = 42;
-const MAX_NODE_FILE_HINT_LENGTH: usize = 20;
+const MAX_NODE_FILE_HINT_LENGTH: usize = 34;
 
 static EXCLUDED_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)(^|/)(?:\.[^/]+|tests?|__tests__|__mocks__|mocks?|testdata|fixtures?|e2e|cypress|examples?(?:_src)?|samples?|demos?|stories|storybook|docs?(?:_src)?|tutorials?(?:_src)?|documentation|bench|benchmarks?|vendor|third_party|node_modules|dist|build|generated|migrations?|alembic|assets|locales?|translations?)(/|$)|(?:\.test(?:-d)?|\.spec|\.generated|\.min|\.stories|\.designer)\.|(?:_pb2(?:_grpc)?\.py|\.pb(?:\.gw)?\.go|\.g\.cs)$|(?:^|/)(?:test\.[^/]+|bench(?:mark|marker)?\.[^/]+|test_[^/]+|[^/]+_test\.[^/]+)$").unwrap()
@@ -371,35 +371,72 @@ fn humanize_segment(segment: &str) -> String {
 }
 
 static GENERIC_STEM_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)^(?:route|page|index|mod|main|app|server|__init__|lib)$").unwrap()
+    Regex::new(r"(?i)^(?:route|page|index|mod|main|app|server|__init__|lib|types|schema|config|utils|helpers)$").unwrap()
 });
 
-fn label_for_path(file_path: &str) -> String {
+fn label_for_path(file_path: &str, text: Option<&str>) -> String {
     let parts: Vec<&str> = file_path.split('/').collect();
     let file_name = *parts.last().unwrap_or(&file_path);
     let stem = match file_name.rfind('.') {
         Some(dot) if dot > 0 => &file_name[..dot],
         _ => file_name,
     };
+    let ext = match file_name.rfind('.') {
+        Some(dot) if dot > 0 => file_name[dot + 1..].to_lowercase(),
+        _ => String::new(),
+    };
     let parent = if parts.len() >= 2 {
         parts[parts.len() - 2]
     } else {
         ""
     };
+    let grand = if parts.len() >= 3 {
+        parts[parts.len() - 3]
+    } else {
+        ""
+    };
+
+    let lower_stem = stem.to_lowercase();
+    let content = text.unwrap_or("");
+
+    // Clean, expressive titles for common architectural entry/bridge files
+    if lower_stem == "app" && matches!(ext.as_str(), "tsx" | "jsx" | "vue" | "svelte") {
+        return "App Shell".to_string();
+    }
+    if lower_stem == "main" && ext == "rs" {
+        return "CLI Entry".to_string();
+    }
+    if lower_stem == "lib" && ext == "rs" {
+        if content.contains("#[tauri::command]") {
+            return "Tauri Commands".to_string();
+        }
+        return "Library Core".to_string();
+    }
+    if matches!(lower_stem.as_str(), "backend" | "ipc" | "bridge")
+        && (content.contains("__TAURI_INTERNALS__") || content.contains("@tauri-apps"))
+    {
+        return "Backend IPC".to_string();
+    }
+
     let label = if GENERIC_STEM_RE.is_match(stem) && !parent.is_empty() {
-        let grand = if parts.len() >= 3 {
-            parts[parts.len() - 3]
+        let clean_parent = if parent == "src" && !grand.is_empty() {
+            grand
+                .strip_prefix("src-")
+                .unwrap_or(grand)
         } else {
-            ""
+            parent
         };
         if (stem.eq_ignore_ascii_case("route") || stem.eq_ignore_ascii_case("page"))
             && !grand.is_empty()
-            && grand != "app"
-            && grand != "src"
+            && !matches!(grand, "app" | "src")
         {
             format!("{} {}", humanize_segment(grand), humanize_segment(parent))
+        } else if clean_parent == "src" {
+            format!("{} Entry", humanize_segment(stem))
+        } else if lower_stem == "types" && ext == "rs" {
+            format!("Rust {} Types", humanize_segment(clean_parent))
         } else {
-            format!("{} {}", humanize_segment(parent), humanize_segment(stem))
+            format!("{} {}", humanize_segment(clean_parent), humanize_segment(stem))
         }
     } else {
         humanize_segment(file_name)
@@ -407,66 +444,160 @@ fn label_for_path(file_path: &str) -> String {
     label.chars().take(48).collect()
 }
 
-static CONTAINER_DIR_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)^(?:server|client|features|components|api|packages|apps|modules|services|core|internal|cmd|pkg)$").unwrap()
+static IPC_BRIDGE_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:^|/)(?:backend|ipc|bridge|tauri-?bridge|native-?bridge)\.[cm]?[jt]sx?$").unwrap()
+});
+static UI_LAYER_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:^|/)(?:client|components?|pages?|views?|screens?|ui|frontend|web|hooks?)(/|$)").unwrap()
+});
+static SHARED_LAYER_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:^|/)(?:shared|contracts?|schemas?|types?|common|models?|proto)(/|$)").unwrap()
+});
+static STORAGE_LAYER_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:^|/)(?:storage|store|db|database|persistence|cache|repositories|prisma|drizzle)(/|$)").unwrap()
+});
+static API_LAYER_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:^|/)(?:api|routes?|router|controllers?|handlers?|endpoints?|server|http)(/|$)").unwrap()
+});
+static WORKER_LAYER_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:^|/)(?:workers?|jobs?|queues?|pipelines?|streams?|events?|scheduler)(/|$)").unwrap()
+});
+static CORE_LAYER_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:^|/)(?:core|engine|analyzer|compiler|runtime|domain|kernel)(/|$)").unwrap()
 });
 
-fn infer_group_key(file_path: &str) -> String {
+fn infer_group_key(file_path: &str, text: Option<&str>) -> String {
+    let lower = file_path.to_lowercase();
+    let content = text.unwrap_or("");
+
+    // Tauri / desktop runtime bridge
+    if lower.starts_with("src-tauri/src/") {
+        let rest = &lower["src-tauri/src/".len()..];
+        if !rest.contains('/') {
+            return "runtime_bridge".to_string();
+        }
+        if rest.starts_with("core/") {
+            return "rust_core".to_string();
+        }
+        let seg = rest.split('/').next().unwrap_or("rust_core");
+        return format!("rust_{}", seg);
+    }
+
+    if IPC_BRIDGE_RE.is_match(&lower)
+        && (content.contains("__TAURI_INTERNALS__") || content.contains("@tauri-apps"))
+    {
+        return "runtime_bridge".to_string();
+    }
+
+    if SHARED_LAYER_RE.is_match(&lower) {
+        return "shared_contracts".to_string();
+    }
+    if STORAGE_LAYER_RE.is_match(&lower) {
+        return "storage_state".to_string();
+    }
+    if WORKER_LAYER_RE.is_match(&lower) {
+        return "workers_pipeline".to_string();
+    }
+    if UI_LAYER_RE.is_match(&lower) {
+        return "interactive_ui".to_string();
+    }
+    if CORE_LAYER_RE.is_match(&lower) {
+        return if lower.ends_with(".rs") {
+            "rust_core".to_string()
+        } else {
+            "core_engine".to_string()
+        };
+    }
+    if API_LAYER_RE.is_match(&lower) {
+        return "api_server".to_string();
+    }
+
     let parts: Vec<&str> = file_path.split('/').collect();
     if parts.len() <= 1 {
         return "root".to_string();
     }
-    let start = if matches!(parts[0], "src" | "lib" | "app") && parts.len() > 2 {
+    let start = if matches!(parts[0], "src" | "lib" | "app" | "pkg" | "internal") && parts.len() > 2
+    {
         1
     } else {
         0
     };
-    let first = parts[start];
-    let second = if parts.len() > start + 2 {
-        Some(parts[start + 1])
-    } else {
-        None
-    };
-    if let Some(sec) = second {
-        if CONTAINER_DIR_RE.is_match(first) {
-            return format!("{}/{}", first, sec);
-        }
-    }
-    first.to_string()
+    parts[start].to_string()
 }
 
 fn label_for_group_key(key: &str) -> String {
-    if key == "root" {
-        return "Entry & Config".to_string();
+    match key {
+        "interactive_ui" => "Interactive UI".to_string(),
+        "runtime_bridge" => "Runtime Bridge".to_string(),
+        "rust_core" => "Rust Analysis Engine".to_string(),
+        "core_engine" => "Core Engine".to_string(),
+        "shared_contracts" => "Shared Contracts".to_string(),
+        "storage_state" => "Storage & State".to_string(),
+        "api_server" => "API & Server".to_string(),
+        "workers_pipeline" => "Workers & Pipelines".to_string(),
+        "root" => "Entry & Config".to_string(),
+        other => other
+            .split('/')
+            .map(humanize_segment)
+            .collect::<Vec<_>>()
+            .join(" · ")
+            .chars()
+            .take(48)
+            .collect(),
     }
-    key.split('/')
-        .map(humanize_segment)
-        .collect::<Vec<_>>()
-        .join(" · ")
-        .chars()
-        .take(48)
-        .collect()
+}
+
+fn tone_for_group(group_id: &str, group_label: &str, used_index: usize) -> &'static str {
+    let lower = format!("{} {}", group_id, group_label).to_lowercase();
+    if lower.contains("ui") || lower.contains("client") || lower.contains("frontend") || lower.contains("component") {
+        "toneMint"
+    } else if lower.contains("bridge") || lower.contains("runtime") || lower.contains("api") || lower.contains("server") || lower.contains("route") {
+        "toneBlue"
+    } else if lower.contains("engine") || lower.contains("core") || lower.contains("analyz") || lower.contains("rust") {
+        "toneAmber"
+    } else if lower.contains("shared") || lower.contains("contract") || lower.contains("type") || lower.contains("schema") {
+        "toneRose"
+    } else if lower.contains("storage") || lower.contains("state") || lower.contains("db") || lower.contains("cache") {
+        "toneTeal"
+    } else if lower.contains("worker") || lower.contains("queue") || lower.contains("stream") || lower.contains("pipeline") {
+        "toneIndigo"
+    } else {
+        const PALETTE: [&str; 6] = [
+            "toneMint",
+            "toneBlue",
+            "toneAmber",
+            "toneRose",
+            "toneTeal",
+            "toneIndigo",
+        ];
+        PALETTE[used_index % PALETTE.len()]
+    }
 }
 
 static SHAPE_DB_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(?:store|storage|db|database|redis|upstash|postgres|sqlite|r2|s3|cache|repo|prisma|drizzle|mongo|kv)").unwrap()
+    Regex::new(r"(?i)(?:store|storage|db|database|redis|upstash|postgres|sqlite|r2|s3|cache|prisma|drizzle|mongo|kv)").unwrap()
 });
 static SHAPE_QUEUE_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)(?:queue|worker|job|cron|scheduler|broker|bus|event)").unwrap());
 static SHAPE_HEX_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(?:router|route|gateway|dispatcher|pipeline|orchestrat|engine|planner|proxy)")
+    Regex::new(r"(?i)(?:router|route|gateway|dispatcher|pipeline|orchestrat|planner|proxy)")
         .unwrap()
 });
+static TAURI_CMD_ATTR_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?m)^\s*#\[tauri::command\]").unwrap());
+static BUILD_CONFIG_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:^|/)(?:(?:vite|next|tailwind|postcss|eslint|prettier|vitest|jest|webpack|rollup|babel|tsconfig)\.config\.[^/]+|build\.rs)$").unwrap()
+});
+static STYLE_ONLY_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)\.(?:css|scss|sass|less)$").unwrap());
 
-fn infer_shape(path: &str, is_entry: bool) -> DiagramNodeShape {
+fn infer_shape(path: &str) -> DiagramNodeShape {
     if SHAPE_DB_RE.is_match(path) {
         DiagramNodeShape::Database
     } else if SHAPE_QUEUE_RE.is_match(path) {
         DiagramNodeShape::Queue
     } else if SHAPE_HEX_RE.is_match(path) {
         DiagramNodeShape::Hexagon
-    } else if is_entry {
-        DiagramNodeShape::Circle
     } else {
         DiagramNodeShape::Box
     }
@@ -475,7 +606,58 @@ fn infer_shape(path: &str, is_entry: bool) -> DiagramNodeShape {
 fn infer_edge_label(from_path: &str, to_path: &str) -> &'static str {
     let to_lower = to_path.to_lowercase();
     let from_lower = from_path.to_lowercase();
-    if SHAPE_DB_RE.is_match(&to_lower) {
+    let to_name = to_lower.rsplit('/').next().unwrap_or(&to_lower);
+    let from_name = from_lower.rsplit('/').next().unwrap_or(&from_lower);
+
+    if to_name.starts_with("types.") || to_name.contains("schema") {
+        if to_lower.contains("shared") {
+            "imports shared types"
+        } else if to_lower.contains("core") {
+            "imports core types"
+        } else {
+            "imports types"
+        }
+    } else if to_name.contains("node-roles") || to_name.contains("node_roles") {
+        "classifies node roles"
+    } else if to_name.contains("syntax") || to_name.contains("highlight") {
+        "highlights syntax"
+    } else if to_name.contains("mermaid") {
+        "renders Mermaid"
+    } else if to_name.contains("export") {
+        "exports diagram"
+    } else if to_name.contains("inspector") || to_name.contains("drawer") {
+        "renders inspector"
+    } else if to_name.contains("canvas") {
+        "renders canvas"
+    } else if to_name.contains("picker") || to_name.contains("modal") {
+        "renders picker"
+    } else if to_name.contains("readout") {
+        "renders readout"
+    } else if to_name.contains("scanner") {
+        if from_name == "lib.rs" {
+            "calls scanner helpers"
+        } else {
+            "uses scanner data"
+        }
+    } else if to_name.contains("reference") {
+        "resolves references"
+    } else if to_name.contains("analyzer") {
+        if from_name == "main.rs" {
+            "headless analysis"
+        } else {
+            "runs analysis"
+        }
+    } else if to_name == "lib.rs" && from_name == "main.rs" {
+        "starts GUI bridge"
+    } else if to_name.contains("backend") || to_name.contains("ipc") {
+        if from_name.contains("inspector") || from_name.contains("drawer") {
+            "reads via backend"
+        } else if from_name.contains("picker") || from_name.contains("modal") {
+            "browses via backend"
+        } else {
+            "requests via IPC"
+        }
+    } else if SHAPE_DB_RE.is_match(&to_lower) {
         "reads/writes"
     } else if to_lower.contains("validat")
         || to_lower.contains("check")
@@ -489,8 +671,6 @@ fn infer_edge_label(from_path: &str, to_path: &str) -> &'static str {
         || to_lower.contains("render")
         || to_lower.contains("draw")
         || to_lower.contains("layout")
-        || to_lower.contains("mermaid")
-        || to_lower.contains("export")
         || to_lower.contains("format")
     {
         "renders via"
@@ -503,7 +683,6 @@ fn infer_edge_label(from_path: &str, to_path: &str) -> &'static str {
         || to_lower.contains("ingest")
         || to_lower.contains("index")
         || to_lower.contains("context")
-        || to_lower.contains("reference")
     {
         "analyzes with"
     } else if from_lower.contains("route")
@@ -669,7 +848,29 @@ fn build_local_click_href(file_path: &str) -> String {
 pub fn compile_diagram_graph(graph: &DiagramGraph) -> String {
     let mut lines: Vec<String> = vec!["flowchart TD".to_string()];
     let mut grouped_ids: HashSet<&str> = HashSet::new();
-    let mut class_assignments: HashMap<&'static str, Vec<String>> = HashMap::new();
+    let mut role_assignments: HashMap<&'static str, Vec<String>> = HashMap::new();
+    let mut tone_assignments: HashMap<&'static str, Vec<String>> = HashMap::new();
+
+    const TONE_ORDER: [&str; 7] = [
+        "toneMint",
+        "toneBlue",
+        "toneAmber",
+        "toneRose",
+        "toneTeal",
+        "toneIndigo",
+        "toneNeutral",
+    ];
+    let tone_style = |tone: &str| -> (&'static str, &'static str, &'static str) {
+        match tone {
+            "toneMint" => ("#e8f8f0", "#23a86e", "#0f3d2b"),
+            "toneBlue" => ("#eaf1fe", "#4d7ff0", "#172d66"),
+            "toneAmber" => ("#fdf4e5", "#e59a24", "#5c3906"),
+            "toneRose" => ("#fdebf1", "#e2517c", "#5e152c"),
+            "toneTeal" => ("#e6f7f8", "#13a0a6", "#0b4245"),
+            "toneIndigo" => ("#f0ecfe", "#7a5cf2", "#2d1a70"),
+            _ => ("#f4effb", "#7b6f8a", "#16101e"),
+        }
+    };
 
     let render_node = |node: &DiagramGraphNode| -> String {
         let primary = escape_mermaid_text(&node.label);
@@ -686,6 +887,9 @@ pub fn compile_diagram_graph(graph: &DiagramGraph) -> String {
         }
     };
 
+    let mut used_tones: HashSet<&'static str> = HashSet::new();
+    let mut group_idx = 0usize;
+
     for group in &graph.groups {
         let members: Vec<&DiagramGraphNode> = graph
             .nodes
@@ -695,6 +899,15 @@ pub fn compile_diagram_graph(graph: &DiagramGraph) -> String {
         if members.is_empty() {
             continue;
         }
+        let mut tone = tone_for_group(&group.id, &group.label, group_idx);
+        if used_tones.contains(tone) {
+            if let Some(&alt) = TONE_ORDER[..6].iter().find(|&&t| !used_tones.contains(t)) {
+                tone = alt;
+            }
+        }
+        used_tones.insert(tone);
+        group_idx += 1;
+
         lines.push(String::new());
         lines.push(format!(
             "subgraph group_{}[\"{}\"]",
@@ -709,8 +922,12 @@ pub fn compile_diagram_graph(graph: &DiagramGraph) -> String {
                 node.path.as_deref(),
                 node.shape,
             );
-            class_assignments
+            role_assignments
                 .entry(role_spec(role).mermaid_class)
+                .or_default()
+                .push(node.id.clone());
+            tone_assignments
+                .entry(tone)
                 .or_default()
                 .push(node.id.clone());
             grouped_ids.insert(&node.id);
@@ -733,8 +950,17 @@ pub fn compile_diagram_graph(graph: &DiagramGraph) -> String {
                 node.path.as_deref(),
                 node.shape,
             );
-            class_assignments
+            role_assignments
                 .entry(role_spec(role).mermaid_class)
+                .or_default()
+                .push(node.id.clone());
+            let tone = if node.shape == Some(DiagramNodeShape::Circle) {
+                "toneIndigo"
+            } else {
+                "toneNeutral"
+            };
+            tone_assignments
+                .entry(tone)
                 .or_default()
                 .push(node.id.clone());
         }
@@ -780,10 +1006,17 @@ pub fn compile_diagram_graph(graph: &DiagramGraph) -> String {
             spec.mermaid_class, spec.fill, spec.stroke, spec.color
         ));
     }
+    for tone in TONE_ORDER {
+        let (fill, stroke, color) = tone_style(tone);
+        lines.push(format!(
+            "classDef {} fill:{},stroke:{},stroke-width:1.5px,color:{}",
+            tone, fill, stroke, color
+        ));
+    }
 
     for role_id in NODE_ROLE_ORDER {
         let class_name = role_spec(role_id).mermaid_class;
-        if let Some(ids) = class_assignments.get(class_name) {
+        if let Some(ids) = role_assignments.get(class_name) {
             if !ids.is_empty() {
                 let joined = ids
                     .iter()
@@ -791,6 +1024,18 @@ pub fn compile_diagram_graph(graph: &DiagramGraph) -> String {
                     .collect::<Vec<_>>()
                     .join(",");
                 lines.push(format!("class {} {}", joined, class_name));
+            }
+        }
+    }
+    for tone in TONE_ORDER {
+        if let Some(ids) = tone_assignments.get(tone) {
+            if !ids.is_empty() {
+                let joined = ids
+                    .iter()
+                    .map(|id| format!("node_{}", id))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                lines.push(format!("class {} {}", joined, tone));
             }
         }
     }
@@ -1205,8 +1450,28 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
     let top_set: HashSet<&str> = top_paths.iter().map(String::as_str).collect();
     let mut cand_scores: HashMap<String, f64> = HashMap::new();
 
+    let has_app_shell = repo
+        .path_types
+        .keys()
+        .any(|p| p.ends_with("/App.tsx") || p.ends_with("/App.jsx") || p == "App.tsx");
+
     let mut consider = |p: &str| {
         if is_manifest_path(p) || cand_scores.contains_key(p) {
+            return;
+        }
+        // Skip build configs, pure CSS stylesheets, and pure re-export barrels (e.g. mod.rs)
+        if BUILD_CONFIG_RE.is_match(p) || STYLE_ONLY_RE.is_match(p) {
+            return;
+        }
+        if BARREL_RE.is_match(p) && texts.get(p).map_or(false, |t| is_reexport_barrel(t)) {
+            return;
+        }
+        // Skip tiny mount wrappers (e.g. 10-line main.tsx) when App.tsx is present
+        let file_name_lower = p.rsplit('/').next().unwrap_or(p).to_lowercase();
+        if has_app_shell
+            && matches!(file_name_lower.as_str(), "main.tsx" | "main.jsx" | "index.tsx" | "index.jsx")
+            && repo.file_sizes.get(p).copied().unwrap_or(0) < 500
+        {
             return;
         }
         let in_d = *in_degree.get(p).unwrap_or(&0) as f64;
@@ -1289,7 +1554,7 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
         let mut raw_buckets: HashMap<String, Vec<String>> = HashMap::new();
         for p in &chosen_paths {
             raw_buckets
-                .entry(infer_group_key(p))
+                .entry(infer_group_key(p, texts.get(p).map(String::as_str)))
                 .or_default()
                 .push(p.clone());
         }
@@ -1298,7 +1563,24 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
             .filter(|(_, m)| m.len() >= 2)
             .map(|(k, m)| (k.clone(), m.len()))
             .collect();
-        group_entries.sort_by(|(a, ac), (b, bc)| bc.cmp(ac).then_with(|| a.cmp(b)));
+        // Order architectural layers cleanly top-to-bottom: UI -> Bridge/API -> Core -> Storage -> Shared
+        let layer_rank = |k: &str| -> usize {
+            match k {
+                "interactive_ui" => 0,
+                "runtime_bridge" | "api_server" => 1,
+                "workers_pipeline" => 2,
+                "rust_core" | "core_engine" => 3,
+                "storage_state" => 4,
+                "shared_contracts" => 5,
+                _ => 6,
+            }
+        };
+        group_entries.sort_by(|(a, ac), (b, bc)| {
+            layer_rank(a)
+                .cmp(&layer_rank(b))
+                .then_with(|| bc.cmp(ac))
+                .then_with(|| a.cmp(b))
+        });
         group_entries.truncate(MAX_STATIC_GROUPS);
 
         let mut used_group_ids = HashSet::new();
@@ -1326,7 +1608,7 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
         // Nodes
         let mut used_node_ids = HashSet::new();
         let mut path_to_node_id = HashMap::new();
-        let nodes: Vec<DiagramGraphNode> = chosen_paths
+        let mut nodes: Vec<DiagramGraphNode> = chosen_paths
             .iter()
             .map(|p| {
                 let tail: Vec<&str> = p.split('/').collect();
@@ -1342,20 +1624,11 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
                 let id = to_valid_id(stem_no_ext, &mut used_node_ids, "mod");
                 path_to_node_id.insert(p.clone(), id.clone());
 
-                let gkey = infer_group_key(p);
+                let txt = texts.get(p).map(String::as_str);
+                let gkey = infer_group_key(p, txt);
                 let group_id = group_key_to_id.get(&gkey).cloned();
-                let is_entry = *in_degree.get(p).unwrap_or(&0) == 0
-                    && (*out_degree.get(p).unwrap_or(&0) > 0
-                        || GENERIC_STEM_RE.is_match(
-                            p.rsplit('/')
-                                .next()
-                                .unwrap_or(p)
-                                .split('.')
-                                .next()
-                                .unwrap_or(""),
-                        ));
-                let shape = infer_shape(p, is_entry);
-                let label = label_for_path(p);
+                let shape = infer_shape(p);
+                let label = label_for_path(p, txt);
                 let role = classify_node_role(&label, "component", Some(p), Some(shape));
 
                 DiagramGraphNode {
@@ -1373,35 +1646,44 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
         // Edges
         let mut edge_keys = HashSet::new();
         let mut edges = Vec::new();
+        let mut add_edge_with_label =
+            |from_id: &str, to_id: &str, label: &str, ev_p: Option<&str>, dashed: bool| {
+                if edges.len() >= MAX_STATIC_EDGES {
+                    return;
+                }
+                if from_id == to_id {
+                    return;
+                }
+                let key = format!("{}->{}", from_id, to_id);
+                if !edge_keys.insert(key) {
+                    return;
+                }
+                edges.push(DiagramGraphEdge {
+                    from: from_id.to_string(),
+                    to: to_id.to_string(),
+                    label: Some(label.to_string()),
+                    description: None,
+                    style: Some(if dashed {
+                        DiagramEdgeStyle::Dashed
+                    } else {
+                        DiagramEdgeStyle::Solid
+                    }),
+                    evidence_path: ev_p.map(ToString::to_string),
+                });
+            };
+
         let mut add_edge = |from_p: &str, to_p: &str, ev_p: &str, dashed: bool| {
-            if edges.len() >= MAX_STATIC_EDGES {
-                return;
-            }
-            let Some(from_id) = path_to_node_id.get(from_p) else {
+            let Some(from_id) = path_to_node_id.get(from_p).cloned() else {
                 return;
             };
-            let Some(to_id) = path_to_node_id.get(to_p) else {
+            let Some(to_id) = path_to_node_id.get(to_p).cloned() else {
                 return;
             };
-            if from_id == to_id {
-                return;
-            }
-            let key = format!("{}->{}", from_id, to_id);
-            if !edge_keys.insert(key) {
-                return;
-            }
-            edges.push(DiagramGraphEdge {
-                from: from_id.clone(),
-                to: to_id.clone(),
-                label: Some(infer_edge_label(from_p, to_p).to_string()),
-                description: None,
-                style: Some(if dashed {
-                    DiagramEdgeStyle::Dashed
-                } else {
-                    DiagramEdgeStyle::Solid
-                }),
-                evidence_path: Some(ev_p.to_string()),
-            });
+            let label = infer_edge_label(from_p, to_p);
+            // Style secondary headless CLI paths as dashed for visual hierarchy
+            let effective_dashed = dashed
+                || (from_p.ends_with("main.rs") && to_p.contains("analyzer"));
+            add_edge_with_label(&from_id, &to_id, label, Some(ev_p), effective_dashed);
         };
 
         for from_p in &chosen_paths {
@@ -1424,6 +1706,94 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
                             add_edge(from_p, hop, from_p, true);
                         }
                     }
+                }
+            }
+        }
+
+        // Static Tauri IPC bridge detection (connects frontend invoke() wrapper to #[tauri::command] host)
+        let tauri_host = chosen_paths.iter().find(|p| {
+            p.ends_with(".rs")
+                && texts
+                    .get(*p)
+                    .map_or(false, |t| TAURI_CMD_ATTR_RE.is_match(t))
+        });
+        if let Some(host_p) = tauri_host {
+            for client_p in &chosen_paths {
+                if !client_p.ends_with(".rs")
+                    && texts.get(client_p).map_or(false, |t| {
+                        t.contains("__TAURI_INTERNALS__") || t.contains("@tauri-apps/api")
+                    })
+                {
+                    if let (Some(fid), Some(tid)) =
+                        (path_to_node_id.get(client_p), path_to_node_id.get(host_p))
+                    {
+                        add_edge_with_label(fid, tid, "invokes IPC", Some(client_p), false);
+                    }
+                }
+            }
+        }
+
+        // External circular entry actor for real multi-module projects (e.g. Local Developer / User)
+        if chosen_paths.len() >= 4 {
+            let mut node_in_deg: HashMap<&str, usize> = HashMap::new();
+            for e in &edges {
+                *node_in_deg.entry(e.to.as_str()).or_insert(0) += 1;
+            }
+            let cli_entry = chosen_paths.iter().find(|p| {
+                let name = p.rsplit('/').next().unwrap_or(p).to_lowercase();
+                name == "main.rs" || name.starts_with("cli.")
+            });
+            let ui_entry = chosen_paths.iter().find(|p| {
+                let name = p.rsplit('/').next().unwrap_or(p).to_lowercase();
+                name == "app.tsx" || name == "app.jsx" || name == "page.tsx"
+            });
+            let fallback_entry = chosen_paths.iter().find(|p| {
+                path_to_node_id
+                    .get(*p)
+                    .map_or(false, |id| *node_in_deg.get(id.as_str()).unwrap_or(&0) == 0)
+            });
+
+            let target_entry = cli_entry.or(ui_entry).or(fallback_entry);
+            if let Some(entry_path) = target_entry {
+                if let Some(entry_id) = path_to_node_id.get(entry_path).cloned() {
+                    let is_cli = cli_entry.is_some();
+                    let actor_label = if is_cli {
+                        "Local Developer"
+                    } else {
+                        "User / Client"
+                    };
+                    let actor_edge = if is_cli {
+                        format!("launches {}", repo.project_name.chars().take(18).collect::<String>())
+                    } else {
+                        "interacts with".to_string()
+                    };
+                    let actor_id = to_valid_id("actor", &mut used_node_ids, "actor");
+                    nodes.insert(
+                        0,
+                        DiagramGraphNode {
+                            id: actor_id.clone(),
+                            label: actor_label.to_string(),
+                            node_type: "Entry / UI".to_string(),
+                            description: Some(format!(
+                                "External entry actor starting {}.",
+                                repo.project_name
+                            )),
+                            group_id: None,
+                            path: None,
+                            shape: Some(DiagramNodeShape::Circle),
+                        },
+                    );
+                    edges.insert(
+                        0,
+                        DiagramGraphEdge {
+                            from: actor_id,
+                            to: entry_id,
+                            label: Some(actor_edge),
+                            description: None,
+                            style: Some(DiagramEdgeStyle::Solid),
+                            evidence_path: None,
+                        },
+                    );
                 }
             }
         }

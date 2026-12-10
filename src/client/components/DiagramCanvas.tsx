@@ -4,7 +4,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react";
@@ -18,59 +17,66 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { CarvedDiagram } from "../carved/CarvedDiagram";
+import type {
+  CarvedGeometry,
+  CarvedTile,
+  Measure,
+} from "../carved/carved-geometry";
+import type { CarvedLayout, CarvedTone } from "../carved/carved-layout";
 import {
-  classifyNodeRole,
-  NODE_ROLE_ORDER,
-  NODE_ROLES,
-  type NodeRoleId,
-} from "../../shared/node-roles";
-import type { DiagramGraphNode } from "../../shared/types";
-import { renderSanitizedMermaidSvg } from "../lib/mermaid-renderer";
+  canvasSize,
+  pickBestCarving,
+  VIEWER_TEXT,
+} from "../carved/carved-refine";
+import { computeCarvedLayout } from "../carved/extract-layout";
+import { createTextMeasure } from "../carved/text-measure";
 
 interface DiagramCanvasProps {
   mermaidSource: string;
-  nodes: DiagramGraphNode[];
   isDark: boolean;
   onSelectFile: (relativePath: string) => void;
   svgContainerRef: RefObject<HTMLDivElement | null>;
+  geometryRef: RefObject<CarvedGeometry | null>;
 }
 
 const MIN_SCALE = 0.2;
 const MAX_SCALE = 3.5;
 
+const TONE_SWATCH: Record<CarvedTone, { light: string; dark: string }> = {
+  toneMint: { light: "#23a86e", dark: "#4cc98f" },
+  toneBlue: { light: "#4d7ff0", dark: "#7ea4ff" },
+  toneAmber: { light: "#e59a24", dark: "#f2b54e" },
+  toneRose: { light: "#e2517c", dark: "#f27a9d" },
+  toneTeal: { light: "#13a0a6", dark: "#3cc4c9" },
+  toneIndigo: { light: "#7a5cf2", dark: "#a28bff" },
+  toneNeutral: { light: "#7b6f8a", dark: "#958ca3" },
+};
+
+let sharedMeasurePromise: Promise<Measure> | null = null;
+
+function getViewerMeasure(): Promise<Measure> {
+  sharedMeasurePromise ??= createTextMeasure(VIEWER_TEXT);
+  return sharedMeasurePromise;
+}
+
 export function DiagramCanvas({
   mermaidSource,
-  nodes,
   isDark,
   onSelectFile,
   svgContainerRef,
+  geometryRef,
 }: DiagramCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
-  const [svgMarkup, setSvgMarkup] = useState<string>("");
+  const [layout, setLayout] = useState<CarvedLayout | null>(null);
+  const [measure, setMeasure] = useState<Measure | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [rendering, setRendering] = useState<boolean>(true);
   const [mergeEdges, setMergeEdges] = useState<boolean>(false);
   const [fullscreen, setFullscreen] = useState<boolean>(false);
-  const [hoveredPath, setHoveredPath] = useState<string | null>(null);
-  const [hoveredTitle, setHoveredTitle] = useState<string | null>(null);
-  const [dimOthers, setDimOthers] = useState<boolean>(false);
-  const [activeRole, setActiveRole] = useState<NodeRoleId | null>(null);
-  const [pinnedRole, setPinnedRole] = useState<NodeRoleId | null>(null);
-
-  const roleLegend = useMemo(() => {
-    const counts = new Map<NodeRoleId, number>();
-    for (const node of nodes) {
-      const roleId = classifyNodeRole(node);
-      counts.set(roleId, (counts.get(roleId) ?? 0) + 1);
-    }
-    return NODE_ROLE_ORDER.filter((id) => (counts.get(id) ?? 0) > 0).map(
-      (id) => ({
-        ...NODE_ROLES[id],
-        count: counts.get(id) ?? 0,
-      }),
-    );
-  }, [nodes]);
+  const [hoveredTile, setHoveredTile] = useState<CarvedTile | null>(null);
+  const [activePocketId, setActivePocketId] = useState<string | null>(null);
+  const [pinnedPocketId, setPinnedPocketId] = useState<string | null>(null);
 
   const [transform, setTransform] = useState({ x: 24, y: 24, scale: 1 });
   const transformRef = useRef(transform);
@@ -95,26 +101,39 @@ export function DiagramCanvas({
   });
   const [dragging, setDragging] = useState(false);
 
-  // Render sanitized Mermaid SVG with ELK layout
+  // Initialize shared text measurer once
+  useEffect(() => {
+    let cancelled = false;
+    void getViewerMeasure().then((m) => {
+      if (!cancelled) setMeasure(() => m);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Compute ELK layout offscreen via Mermaid and extract CarvedLayout
   useEffect(() => {
     let cancelled = false;
     setRendering(true);
     setRenderError(null);
+    setPinnedPocketId(null);
+    setActivePocketId(null);
 
-    void renderSanitizedMermaidSvg({
-      source: mermaidSource,
-      isDark,
+    void computeCarvedLayout(mermaidSource, {
       mergeEdges,
+      autoBundle: !mergeEdges,
+      cancelled: () => cancelled,
     })
-      .then((html) => {
-        if (cancelled) return;
-        setSvgMarkup(html);
+      .then((extracted) => {
+        if (cancelled || !extracted) return;
+        setLayout(extracted);
         setRendering(false);
       })
       .catch((error: unknown) => {
         if (cancelled) return;
         setRenderError(
-          error instanceof Error ? error.message : "Failed to render diagram.",
+          error instanceof Error ? error.message : "Failed to lay out diagram.",
         );
         setRendering(false);
       });
@@ -122,43 +141,97 @@ export function DiagramCanvas({
     return () => {
       cancelled = true;
     };
-  }, [mermaidSource, isDark, mergeEdges]);
+  }, [mermaidSource, mergeEdges]);
+
+  // Carve geometry from layout + measured font metrics
+  const geometry = useMemo<CarvedGeometry | null>(() => {
+    if (!layout || !measure) return null;
+    const vw = viewportRef.current?.clientWidth || 1280;
+    const vh = viewportRef.current?.clientHeight || 820;
+    return pickBestCarving(layout, measure, vw, vh);
+  }, [layout, measure]);
+
+  useEffect(() => {
+    geometryRef.current = geometry;
+  }, [geometry, geometryRef]);
+
+  // Subsystem legend derived from carved pockets & their dominant tone
+  const pocketLegend = useMemo(() => {
+    if (!geometry) return [];
+    const tileTone = new Map(geometry.tiles.map((t) => [t.id, t.tone]));
+    return geometry.pockets.map((pocket) => {
+      const counts = new Map<CarvedTone, number>();
+      for (const id of pocket.members) {
+        const tone = tileTone.get(id);
+        if (tone && tone !== "toneNeutral") {
+          counts.set(tone, (counts.get(tone) ?? 0) + 1);
+        }
+      }
+      let dominant: CarvedTone = "toneNeutral";
+      for (const [tone, count] of counts) {
+        if (count > (counts.get(dominant) ?? 0)) dominant = tone;
+      }
+      const swatch = isDark
+        ? TONE_SWATCH[dominant].dark
+        : TONE_SWATCH[dominant].light;
+      return {
+        id: pocket.id,
+        label: pocket.label,
+        count: pocket.members.length,
+        members: new Set(pocket.members),
+        swatch,
+      };
+    });
+  }, [geometry, isDark]);
+
+  // Hidden/ghosted IDs when hovering or pinning a subsystem legend pill
+  const effectivePocketId = pinnedPocketId ?? activePocketId;
+  const hiddenIds = useMemo<ReadonlySet<string> | undefined>(() => {
+    if (!geometry || !effectivePocketId) return undefined;
+    const target = pocketLegend.find((p) => p.id === effectivePocketId);
+    if (!target) return undefined;
+    const hidden = new Set<string>();
+    for (const p of geometry.pockets) {
+      if (p.id !== effectivePocketId) hidden.add(p.id);
+    }
+    for (const t of geometry.tiles) {
+      if (!target.members.has(t.id)) hidden.add(t.id);
+    }
+    for (const g of geometry.grooves) {
+      if (!target.members.has(g.from) && !target.members.has(g.to)) {
+        hidden.add(g.id);
+      }
+    }
+    return hidden;
+  }, [geometry, effectivePocketId, pocketLegend]);
 
   const fitToView = useCallback(() => {
     const viewport = viewportRef.current;
-    const svg = svgContainerRef.current?.querySelector("svg");
-    if (!viewport || !svg) return;
-
+    if (!viewport || !geometry) return;
     const vw = viewport.clientWidth;
     const vh = viewport.clientHeight;
     if (vw <= 0 || vh <= 0) return;
 
-    const viewBox = svg.viewBox?.baseVal;
-    const sw = viewBox && viewBox.width > 0 ? viewBox.width : svg.clientWidth || 800;
-    const sh = viewBox && viewBox.height > 0 ? viewBox.height : svg.clientHeight || 500;
-
+    const { width: sw, height: sh } = canvasSize(geometry);
     const pad = 16;
     const scale = Math.max(
       MIN_SCALE,
-      Math.min(1.3, (vw - pad * 2) / sw, (vh - pad * 2) / sh),
+      Math.min(1.18, (vw - pad * 2) / sw, (vh - pad * 2) / sh),
     );
     const x = (vw - sw * scale) / 2;
     const y = Math.max(12, (vh - sh * scale) / 2);
-
     setTransform({ x, y, scale });
-  }, [svgContainerRef]);
+  }, [geometry]);
 
-  // Fit diagram automatically whenever new SVG renders or fullscreen toggles
   useEffect(() => {
-    if (!svgMarkup) return;
+    if (!geometry) return;
     const raf = requestAnimationFrame(() => fitToView());
     return () => cancelAnimationFrame(raf);
-  }, [svgMarkup, fullscreen, fitToView]);
+  }, [geometry, fullscreen, fitToView]);
 
-  // Re-fit when container is resized (window resize or vertical drag handle)
   useEffect(() => {
     const viewport = viewportRef.current;
-    if (!viewport || !svgMarkup || typeof ResizeObserver === "undefined") return;
+    if (!viewport || !geometry || typeof ResizeObserver === "undefined") return;
     let first = true;
     const observer = new ResizeObserver(() => {
       if (first) {
@@ -169,9 +242,8 @@ export function DiagramCanvas({
     });
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, [svgMarkup, fitToView]);
+  }, [geometry, fitToView]);
 
-  // Escape exits fullscreen
   useEffect(() => {
     if (!fullscreen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -181,7 +253,6 @@ export function DiagramCanvas({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [fullscreen]);
 
-  // Ctrl/Cmd + wheel zoom (or plain wheel in fullscreen)
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
@@ -271,146 +342,46 @@ export function DiagramCanvas({
     }
   };
 
-  // Highlight connected edges & nodes on hover (inspired by GitDiagram's channel pour)
-  const clearHighlights = useCallback(() => {
-    const svg = svgContainerRef.current?.querySelector("svg");
-    if (!svg) return;
-    for (const el of svg.querySelectorAll(".hl-active")) {
-      el.classList.remove("hl-active");
-    }
-    setDimOthers(false);
-    setHoveredPath(null);
-    setHoveredTitle(null);
-  }, [svgContainerRef]);
-
-  const handleSvgPointerOver = (e: ReactMouseEvent<HTMLDivElement>) => {
-    if (dragRef.current.active) return;
-    const target = e.target instanceof Element ? e.target : null;
-    const nodeEl = target?.closest<SVGGElement>("g.node");
-    if (!nodeEl) {
-      if (dimOthers || hoveredPath) clearHighlights();
-      return;
-    }
-
-    const anchor = nodeEl.closest<Element>("a[data-local-path]");
-    const localPath = anchor?.getAttribute("data-local-path") ?? null;
-    const labelText =
-      nodeEl.querySelector("text")?.textContent?.trim() ?? null;
-    setHoveredPath(localPath);
-    setHoveredTitle(labelText);
-
-    const svg = svgContainerRef.current?.querySelector("svg");
-    if (!svg) return;
-    const rawId = nodeEl.id || "";
-    const match = /(node_[a-z][a-z0-9_]*)/.exec(rawId);
-    const mermaidId = match?.[1];
-    if (!mermaidId) return;
-
-    for (const el of svg.querySelectorAll(".hl-active")) {
-      el.classList.remove("hl-active");
-    }
-    nodeEl.classList.add("hl-active");
-
-    const neighborIds = new Set<string>([mermaidId]);
-    let foundEdges = 0;
-
-    for (const link of svg.querySelectorAll("path.flowchart-link")) {
-      const edgeId = link.getAttribute("data-id") || link.id || "";
-      if (edgeId.includes(`_${mermaidId}_`) || edgeId.startsWith(`L_${mermaidId}_`) || edgeId.endsWith(`_${mermaidId}`)) {
-        foundEdges += 1;
-        link.classList.add("hl-active");
-        link.closest(".edgePath")?.classList.add("hl-active");
-        for (const label of svg.querySelectorAll("g.edgeLabel")) {
-          const dataId = label.querySelector("[data-id]")?.getAttribute("data-id");
-          if (dataId && dataId === edgeId) {
-            label.classList.add("hl-active");
-          }
-        }
-        // Highlight connected neighbor node
-        const parts = edgeId.match(/node_[a-z][a-z0-9_]*/g) ?? [];
-        for (const p of parts) neighborIds.add(p);
-      }
-    }
-
-    if (foundEdges > 0) {
-      for (const n of svg.querySelectorAll("g.node")) {
-        const m = /(node_[a-z][a-z0-9_]*)/.exec(n.id || "");
-        if (m?.[1] && neighborIds.has(m[1])) {
-          n.classList.add("hl-active");
-        }
-      }
-      setDimOthers(true);
-    } else {
-      setDimOthers(false);
-    }
-  };
-
-  const handleSvgClick = (e: ReactMouseEvent<HTMLDivElement>) => {
-    const target = e.target instanceof Element ? e.target : null;
-    const anchor = target?.closest<Element>("a[data-local-path]");
-    if (!anchor) return;
-    e.preventDefault();
-    if (dragRef.current.moved) return;
-    const localPath = anchor.getAttribute("data-local-path");
-    if (localPath) {
+  const handleTileSelect = useCallback(
+    (localPath: string) => {
+      if (dragRef.current.moved) return;
       onSelectFile(localPath);
-    }
-  };
-
-  // Highlight all nodes belonging to a hovered or pinned legend role
-  const effectiveRole = pinnedRole ?? activeRole;
-  useEffect(() => {
-    const svg = svgContainerRef.current?.querySelector("svg");
-    if (!svg) return;
-    if (!effectiveRole) {
-      for (const el of svg.querySelectorAll(".hl-role")) {
-        el.classList.remove("hl-role");
-      }
-      return;
-    }
-    const targetClass = NODE_ROLES[effectiveRole].mermaidClass;
-    for (const n of svg.querySelectorAll("g.node")) {
-      if (n.classList.contains(targetClass)) n.classList.add("hl-role");
-      else n.classList.remove("hl-role");
-    }
-  }, [effectiveRole, svgMarkup, svgContainerRef]);
-
-  // Reset pinned role when diagram changes
-  useEffect(() => {
-    setPinnedRole(null);
-    setActiveRole(null);
-  }, [mermaidSource]);
+    },
+    [onSelectFile],
+  );
 
   return (
     <div className={`diagram-frame ${fullscreen ? "fullscreen" : ""}`}>
       <div className="diagram-subbar">
-        {roleLegend.length > 0 ? (
+        {pocketLegend.length > 0 ? (
           <div
             className="diagram-legend"
             role="group"
-            aria-label="Node color legend by type"
+            aria-label="Subsystem color legend"
           >
-            {roleLegend.map((role) => {
-              const isPinned = pinnedRole === role.id;
+            {pocketLegend.map((pocket) => {
+              const isPinned = pinnedPocketId === pocket.id;
               return (
                 <button
-                  key={role.id}
+                  key={pocket.id}
                   type="button"
                   className={`legend-pill ${isPinned ? "pinned" : ""}`}
-                  onMouseEnter={() => setActiveRole(role.id)}
-                  onMouseLeave={() => setActiveRole(null)}
+                  onMouseEnter={() => setActivePocketId(pocket.id)}
+                  onMouseLeave={() => setActivePocketId(null)}
                   onClick={() =>
-                    setPinnedRole((curr) => (curr === role.id ? null : role.id))
+                    setPinnedPocketId((curr) =>
+                      curr === pocket.id ? null : pocket.id,
+                    )
                   }
-                  title={`Highlight ${role.label} nodes (click to toggle filter)`}
+                  title={`Highlight ${pocket.label} subsystem (click to toggle filter)`}
                 >
                   <span
                     className="legend-dot"
-                    style={{ background: role.swatch }}
+                    style={{ background: pocket.swatch }}
                     aria-hidden="true"
                   />
-                  <span>{role.label}</span>
-                  <span className="legend-count">{role.count}</span>
+                  <span>{pocket.label}</span>
+                  <span className="legend-count">{pocket.count}</span>
                 </button>
               );
             })}
@@ -419,22 +390,34 @@ export function DiagramCanvas({
           <div />
         )}
 
-        <div className="diagram-controls" role="toolbar" aria-label="Diagram controls">
+        <div
+          className="diagram-controls"
+          role="toolbar"
+          aria-label="Diagram controls"
+        >
           <button type="button" onClick={() => stepZoom(1.2)} title="Zoom in">
             <ZoomIn size={15} />
           </button>
-          <span className="zoom-label">{Math.round(transform.scale * 100)}%</span>
-          <button type="button" onClick={() => stepZoom(1 / 1.2)} title="Zoom out">
+          <span className="zoom-label">
+            {Math.round(transform.scale * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={() => stepZoom(1 / 1.2)}
+            title="Zoom out"
+          >
             <ZoomOut size={15} />
           </button>
-          <button type="button" onClick={fitToView} title="Fit diagram to frame">
+          <button
+            type="button"
+            onClick={fitToView}
+            title="Fit diagram to frame"
+          >
             <RotateCcw size={14} /> Fit
           </button>
           <button
             type="button"
-            onClick={() =>
-              setTransform((prev) => ({ ...prev, scale: 1 }))
-            }
+            onClick={() => setTransform((prev) => ({ ...prev, scale: 1 }))}
             title="Reset zoom to 100%"
           >
             1:1
@@ -459,17 +442,16 @@ export function DiagramCanvas({
 
       <div
         ref={viewportRef}
-        className={`diagram-viewport ${dragging ? "dragging" : ""}`}
+        className={`diagram-viewport e6-slab-viewport ${dragging ? "dragging" : ""}`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        onMouseLeave={clearHighlights}
       >
-        {rendering && !svgMarkup && (
+        {rendering && !geometry && (
           <div className="empty-state">
             <Expand size={22} className="spin" />
-            <p>Laying out diagram with ELK...</p>
+            <p>Carving architecture diagram with ELK...</p>
           </div>
         )}
         {renderError && (
@@ -477,33 +459,40 @@ export function DiagramCanvas({
             <div className="error-banner">{renderError}</div>
           </div>
         )}
-        <div
-          ref={stageRef}
-          className={`diagram-stage ${dimOthers ? "dim-others" : ""} ${effectiveRole ? "dim-by-role" : ""}`}
-          style={{
-            transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`,
-          }}
-          onMouseMove={handleSvgPointerOver}
-          onClick={handleSvgClick}
-        >
+        {geometry && (
           <div
-            ref={svgContainerRef}
-            dangerouslySetInnerHTML={{ __html: svgMarkup }}
-          />
-        </div>
+            className="diagram-stage"
+            style={{
+              transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`,
+            }}
+          >
+            <div ref={svgContainerRef}>
+              <CarvedDiagram
+                geometry={geometry}
+                hidden={hiddenIds}
+                lampRef={viewportRef}
+                reading
+                onSelectFile={handleTileSelect}
+                onHoverTile={setHoveredTile}
+              />
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="diagram-hover-bar">
-        {hoveredPath ? (
+        {hoveredTile?.localPath ? (
           <>
             <FileCode2 size={14} />
-            <span>{hoveredTitle ? `${hoveredTitle} · ` : ""}</span>
-            <code>{hoveredPath}</code>
+            <span>{hoveredTile.title} · </span>
+            <code>{hoveredTile.localPath}</code>
             <span>(click to inspect)</span>
           </>
+        ) : hoveredTile ? (
+          <span>{hoveredTile.title} (external entry actor)</span>
         ) : (
           <span>
-            Click a node to inspect local file · Drag to pan ·{" "}
+            Click any raised module key to inspect local file · Drag to pan ·{" "}
             {fullscreen ? "Scroll" : "Ctrl/⌘ + Scroll"} to zoom
           </span>
         )}

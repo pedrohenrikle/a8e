@@ -1,0 +1,500 @@
+@property --e6-h {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+
+/* E6 Carved Diagram tokens — Light (soft lavender slab) & Dark */
+:root {
+  --e6-slab: #f3e9fe;
+  --e6-slab-hi: #f8f2ff;
+  --e6-slab-lo: #efe4fd;
+  --e6-pocket: #ebe0fa;
+  --e6-tile-top: #fdfbff;
+  --e6-tile-bot: #f3edfb;
+  --e6-ink: #16101e;
+  --e6-ink-2: #463d53;
+  --e6-muted: #7b6f8a;
+  --e6-edge: rgba(58, 26, 100, 0.14);
+  --e6-shade: 52, 22, 94;
+  --e6-shade-a: 1;
+  --e6-lip: rgba(255, 255, 255, 0.95);
+  --e6-groove: rgba(66, 34, 110, 0.36);
+  --e6-groove-floor: rgba(66, 34, 110, 0.085);
+  --e6-groove-hi: rgba(255, 255, 255, 0.95);
+  --e6-groove-ink: rgb(66, 34, 110);
+  --e6-groove-a: 0.36;
+  --e6-groove-floor-ink: rgb(66, 34, 110);
+  --e6-groove-floor-a: 0.085;
+  --e6-groove-hi-ink: #ffffff;
+  --e6-groove-hi-a: 0.95;
+  --e6-inlay: #9333ea;
+  --e6-label-surface: var(--e6-slab);
+  --e6-font: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --e6-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+  --e6-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --e6-grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .2  0 0 0 0 .08  0 0 0 0 .36  0 0 0 .18 -.08'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+:root[data-theme="dark"] {
+  --e6-slab: #1e1a27;
+  --e6-slab-hi: #252030;
+  --e6-slab-lo: #1a1722;
+  --e6-pocket: #17151d;
+  --e6-tile-top: #2e2a38;
+  --e6-tile-bot: #26222f;
+  --e6-ink: #f1ecf8;
+  --e6-ink-2: #c8c0d4;
+  --e6-muted: #958ca3;
+  --e6-edge: rgba(0, 0, 0, 0.55);
+  --e6-shade: 0, 0, 0;
+  --e6-shade-a: 2.6;
+  --e6-lip: rgba(255, 255, 255, 0.1);
+  --e6-groove: rgba(206, 190, 232, 0.42);
+  --e6-groove-floor: rgba(0, 0, 0, 0.42);
+  --e6-groove-hi: rgba(0, 0, 0, 0.55);
+  --e6-groove-ink: rgb(206, 190, 232);
+  --e6-groove-a: 0.42;
+  --e6-groove-floor-ink: #000000;
+  --e6-groove-floor-a: 0.42;
+  --e6-groove-hi-ink: #000000;
+  --e6-groove-hi-a: 0.55;
+  --e6-inlay: #c084fc;
+  --e6-label-surface: var(--e6-slab);
+  --e6-grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .86  0 0 0 0 .8  0 0 0 0 1  0 0 0 .12 -.055'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+/* Viewport background styled like E6 lit lavender slab */
+.diagram-viewport.e6-slab-viewport {
+  background:
+    radial-gradient(
+      900px 620px at var(--e6-lamp-x, 30%) var(--e6-lamp-y, 15%),
+      var(--e6-slab-hi),
+      transparent 70%
+    ),
+    var(--e6-grain),
+    linear-gradient(180deg, var(--e6-slab), var(--e6-slab-lo));
+}
+
+.e6-plane {
+  position: relative;
+  --t: var(--carve-text, 1);
+  --lx: 0.45;
+  --ly: 1;
+  --tone-face: 10%;
+  --tone-base: 19%;
+  --tone-floor: #f7f4fb;
+  --tone-pocket: 17%;
+  font-family: var(--e6-font);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+:root[data-theme="dark"] .e6-plane {
+  --tone-face: 21%;
+  --tone-base: 17%;
+  --tone-floor: var(--e6-pocket);
+  --tone-pocket: 13%;
+}
+
+.e6-measure {
+  position: absolute;
+  left: -10000px;
+  top: 0;
+  visibility: hidden;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.e6-measure span {
+  display: inline-block;
+}
+
+/* ───── pockets (subsystems milled into the slab) ───── */
+.e6-pocket {
+  position: absolute;
+  border-radius: 20px;
+  background: var(--e6-pocket);
+  box-shadow:
+    inset calc(var(--lx) * 1.5px) calc(var(--ly) * 3px) 3px
+      rgba(var(--e6-shade), calc(0.1 * var(--e6-shade-a))),
+    inset calc(var(--lx) * 4px) calc(var(--ly) * 9px) 14px -4px
+      rgba(var(--e6-shade), calc(0.12 * var(--e6-shade-a))),
+    inset 0 0 0 1px rgba(var(--e6-shade), 0.07),
+    calc(var(--lx) * 0.6px) calc(var(--ly) * 1px) 0 var(--e6-lip);
+  transition: opacity 250ms ease;
+}
+
+.e6-group-name {
+  position: absolute;
+  left: 16px;
+  top: calc(9px + 3px * var(--t));
+  font-family: var(--e6-mono);
+  font-size: calc(10px * var(--t));
+  line-height: calc(14px * var(--t));
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--e6-muted);
+  text-shadow: 0 1px 0 var(--e6-lip);
+}
+
+/* ───── engraved channels ───── */
+.e6-cuts {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.e6-layer-hi {
+  opacity: var(--e6-groove-hi-a);
+}
+
+.e6-layer-floor {
+  opacity: var(--e6-groove-floor-a);
+}
+
+.e6-layer-groove {
+  opacity: var(--e6-groove-a);
+}
+
+.e6-groove-hi {
+  stroke: var(--e6-groove-hi-ink);
+}
+
+.e6-groove-floor {
+  stroke: var(--e6-groove-floor-ink);
+}
+
+.e6-groove {
+  stroke: var(--e6-groove-ink);
+}
+
+.e6-inlay {
+  stroke: var(--e6-inlay);
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.e6-inlay[data-on="true"] {
+  opacity: 1;
+}
+
+.e6-head {
+  fill: var(--e6-groove-ink);
+}
+
+.e6-tip {
+  fill: var(--e6-inlay);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.e6-tip[data-on="true"] {
+  opacity: 1;
+}
+
+.e6-plane[data-reading="true"] {
+  --line-a: 1.45;
+}
+
+:root[data-theme="dark"] .e6-plane[data-reading="true"] {
+  --line-a: 1.35;
+}
+
+.e6-plane[data-reading="true"] .e6-layer-groove {
+  opacity: calc(var(--e6-groove-a) * var(--line-a));
+}
+
+.e6-plane[data-reading="true"] .e6-groove-hi {
+  stroke-width: 2px;
+}
+
+.e6-plane[data-reading="true"] .e6-groove-floor {
+  stroke-width: 5px;
+}
+
+.e6-plane[data-reading="true"] .e6-groove {
+  stroke-width: 1.75px;
+}
+
+.e6-plane[data-reading="true"] .e6-inlay {
+  stroke-width: 2.6px;
+}
+
+.e6-plane[data-reading="true"] .e6-label:not([data-on="true"]),
+.e6-plane[data-reading="true"]
+  .e6-tile:not(
+    :is(.toneBlue, .toneAmber, .toneMint, .toneRose, .toneIndigo, .toneTeal)
+  )
+  small {
+  color: color-mix(in oklab, var(--e6-muted), var(--e6-ink-2) 55%);
+}
+
+.e6-plane[data-reading="true"]
+  .e6-tile:is(.toneBlue, .toneAmber, .toneMint, .toneRose, .toneIndigo, .toneTeal)
+  small {
+  color: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--e6-muted), var(--e6-ink-2) 55%),
+    var(--hue) 28%
+  );
+}
+
+/* ───── stamped edge labels ───── */
+.e6-label {
+  position: absolute;
+  padding: calc(2px * var(--t)) calc(7px * var(--t));
+  border-radius: 6px;
+  background: var(--e6-label-surface, transparent);
+  font-family: var(--e6-mono);
+  font-size: calc(9.5px * var(--t));
+  line-height: calc(13px * var(--t));
+  letter-spacing: -0.01em;
+  word-spacing: -0.2em;
+  white-space: nowrap;
+  text-align: center;
+  color: var(--e6-muted);
+  text-shadow: 0 1px 0 var(--e6-lip);
+  pointer-events: none;
+  transition: color 150ms ease, opacity 150ms ease;
+}
+
+.e6-label[data-surface="pocket"] {
+  background: var(--e6-pocket);
+}
+
+.e6-label[data-on="true"] {
+  color: var(--e6-ink);
+  font-weight: 600;
+}
+
+/* ───── raised tactile keys (module tiles) ───── */
+.e6-tile {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: calc(4px * var(--t));
+  padding: 0 calc(12px * var(--t));
+  border-radius: 10px;
+  border: 0;
+  text-align: left;
+  color: var(--e6-ink);
+  text-decoration: none;
+  font-family: var(--e6-font);
+  --tile-top: var(--e6-tile-top);
+  --tile-bot: var(--e6-tile-bot);
+  --tile-side: color-mix(in srgb, var(--tile-bot), rgb(var(--e6-shade)) 13%);
+  background: linear-gradient(180deg, var(--tile-top), var(--tile-bot));
+  box-shadow:
+    inset calc(var(--lx) * -0.7px) calc(var(--ly) * -0.9px) 0 var(--e6-lip),
+    inset calc(var(--lx) * 1.5px * var(--e6-h))
+      calc(var(--ly) * 2.5px * var(--e6-h)) 0 rgba(var(--e6-shade), 0.045),
+    0 0 0 1px var(--ring, var(--e6-edge)),
+    0 calc(2.5px * var(--e6-h)) 0 0 var(--tile-side),
+    0 calc(2.5px * var(--e6-h)) 0 1px var(--e6-edge),
+    calc(var(--lx) * 0.6px * var(--e6-h)) calc(var(--ly) * 1px * var(--e6-h))
+      calc(1px * var(--e6-h))
+      rgba(var(--e6-shade), calc(0.2 * var(--e6-shade-a))),
+    calc(var(--lx) * 2px * var(--e6-h)) calc(var(--ly) * 3px * var(--e6-h))
+      calc(5px * var(--e6-h))
+      rgba(var(--e6-shade), calc(0.12 * var(--e6-shade-a))),
+    calc(var(--lx) * 9px * var(--e6-h)) calc(var(--ly) * 13px * var(--e6-h))
+      calc(18px * var(--e6-h)) calc(-4px * var(--e6-h))
+      rgba(var(--e6-shade), calc(0.17 * var(--e6-shade-a)));
+  transition:
+    --e6-h 500ms var(--e6-ease-out),
+    color 150ms ease,
+    opacity 250ms ease;
+}
+
+.e6-tile.e6-clickable {
+  cursor: pointer;
+}
+
+.e6-tile b {
+  overflow: hidden;
+  font-size: calc(12.5px * var(--t));
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.e6-tile small {
+  display: flex;
+  align-items: center;
+  gap: calc(5px * var(--t));
+  min-width: 0;
+  font-family: var(--e6-mono);
+  font-size: calc(9.5px * var(--t));
+  line-height: calc(13px * var(--t));
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  color: var(--e6-muted);
+}
+
+.e6-tile small span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.e6-tile small svg {
+  flex-shrink: 0;
+  width: calc(9px * var(--t));
+  height: calc(9px * var(--t));
+  opacity: 0;
+  transform: translate(-2px, 2px);
+  transition: opacity 150ms ease, transform 200ms var(--e6-ease-out);
+}
+
+.e6-wrap b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+  text-wrap: balance;
+}
+
+.e6-wrap small svg {
+  display: none;
+}
+
+.e6-round {
+  align-items: center;
+  padding: 0 calc(8px * var(--t));
+  border-radius: 999px;
+  text-align: center;
+}
+
+.e6-round b {
+  white-space: normal;
+}
+
+/* ───── subsystem color tones ───── */
+.toneBlue {
+  --hue: #4d7ff0;
+}
+.toneAmber {
+  --hue: #e59a24;
+}
+.toneMint {
+  --hue: #23a86e;
+}
+.toneRose {
+  --hue: #e2517c;
+}
+.toneIndigo {
+  --hue: #7a5cf2;
+}
+.toneTeal {
+  --hue: #13a0a6;
+}
+
+:root[data-theme="dark"] .toneBlue {
+  --hue: #7ea4ff;
+}
+:root[data-theme="dark"] .toneAmber {
+  --hue: #f2b54e;
+}
+:root[data-theme="dark"] .toneMint {
+  --hue: #4cc98f;
+}
+:root[data-theme="dark"] .toneRose {
+  --hue: #f27a9d;
+}
+:root[data-theme="dark"] .toneIndigo {
+  --hue: #a28bff;
+}
+:root[data-theme="dark"] .toneTeal {
+  --hue: #3cc4c9;
+}
+
+.e6-tile:is(.toneBlue, .toneAmber, .toneMint, .toneRose, .toneIndigo, .toneTeal) {
+  --tile-top: color-mix(
+    in oklab,
+    var(--e6-tile-top),
+    var(--hue) var(--tone-face)
+  );
+  --tile-bot: color-mix(
+    in oklab,
+    var(--e6-tile-bot),
+    var(--hue) var(--tone-base)
+  );
+  --tile-side: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--e6-tile-bot), var(--hue) 34%),
+    rgb(var(--e6-shade)) 16%
+  );
+  --ring: color-mix(in oklab, var(--e6-edge), var(--hue) 22%);
+}
+
+.e6-tile:is(.toneBlue, .toneAmber, .toneMint, .toneRose, .toneIndigo, .toneTeal)
+  small {
+  color: color-mix(in oklab, var(--e6-muted), var(--hue) 30%);
+}
+
+.e6-pocket:is(.toneBlue, .toneAmber, .toneMint, .toneRose, .toneIndigo, .toneTeal),
+.e6-label[data-surface="pocket"]:is(
+    .toneBlue,
+    .toneAmber,
+    .toneMint,
+    .toneRose,
+    .toneIndigo,
+    .toneTeal
+  ) {
+  background: color-mix(
+    in oklab,
+    var(--tone-floor),
+    var(--hue) var(--tone-pocket)
+  );
+}
+
+.e6-pocket:is(.toneBlue, .toneAmber, .toneMint, .toneRose, .toneIndigo, .toneTeal)
+  .e6-group-name {
+  color: color-mix(in oklab, var(--e6-ink-2), var(--hue) 62%);
+}
+
+.e6-plane[data-flat="true"] .e6-tile {
+  --e6-h: 0;
+  transition: none;
+}
+
+.e6-plane [data-ghost="true"] {
+  opacity: 0.14 !important;
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .e6-tile.e6-clickable:hover {
+    --e6-h: 1.6;
+    --ring: color-mix(in srgb, var(--e6-inlay) 60%, transparent);
+    transform: translateY(-1px);
+  }
+
+  .e6-tile.e6-clickable:hover small svg {
+    opacity: 1;
+    transform: none;
+  }
+
+  .e6-tile.e6-clickable:active {
+    --e6-h: 0.25 !important;
+    transform: translateY(1.5px) !important;
+    transition: --e6-h 80ms ease;
+  }
+}
+
+.e6-tile.e6-clickable:focus-visible {
+  --ring: color-mix(in srgb, var(--e6-inlay) 60%, transparent);
+  outline: 2px solid var(--e6-inlay);
+  outline-offset: 3px;
+}
+
+.e6-tile.e6-clickable:focus-visible small svg {
+  opacity: 1;
+  transform: none;
+}

@@ -43,10 +43,14 @@ import {
   generateDiagramViaBackend,
 } from "./lib/backend";
 import {
+  downloadBlob,
   downloadTextFile,
-  exportSvgAsPng,
-  exportSvgFile,
 } from "./lib/export";
+import type { CarvedGeometry } from "./carved/carved-geometry";
+import {
+  buildCarvedStandaloneSvg,
+  renderCarvedPngBlob,
+} from "./carved/carved-export";
 
 const MAX_UPLOAD_FILES = 1200;
 const MAX_UPLOAD_FILE_BYTES = 350_000;
@@ -104,6 +108,7 @@ export function App() {
 
   const abortRef = useRef<AbortController | null>(null);
   const svgContainerRef = useRef<HTMLDivElement | null>(null);
+  const geometryRef = useRef<CarvedGeometry | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const autoRanRef = useRef<boolean>(false);
 
@@ -279,11 +284,17 @@ export function App() {
 
   const handleExportPng = async () => {
     setExportOpen(false);
-    const svg = svgContainerRef.current?.querySelector("svg");
-    if (!svg || !result) return;
+    const geometry = geometryRef.current;
+    const container = svgContainerRef.current;
+    if (!geometry || !container || !result) return;
     try {
-      const bg = theme === "dark" ? "#131720" : "#f8f7f4";
-      await exportSvgAsPng(svg, bg, result.projectName);
+      const png = await renderCarvedPngBlob(geometry, container);
+      const slug =
+        result.projectName
+          .replace(/[^\w.-]+/g, "-")
+          .replace(/^[.-]+|[.-]+$/g, "")
+          .toLowerCase() || "local";
+      downloadBlob(png, `${slug}-diagram.png`);
       showToast("PNG downloaded");
     } catch (err) {
       setError(err instanceof Error ? err.message : "PNG export failed.");
@@ -292,9 +303,20 @@ export function App() {
 
   const handleExportSvg = () => {
     setExportOpen(false);
-    const svg = svgContainerRef.current?.querySelector("svg");
-    if (!svg || !result) return;
-    exportSvgFile(svg, result.projectName);
+    const geometry = geometryRef.current;
+    const container = svgContainerRef.current;
+    if (!geometry || !container || !result) return;
+    const svgString = buildCarvedStandaloneSvg(geometry, container);
+    const slug =
+      result.projectName
+        .replace(/[^\w.-]+/g, "-")
+        .replace(/^[.-]+|[.-]+$/g, "")
+        .toLowerCase() || "local";
+    downloadTextFile(
+      svgString,
+      `${slug}-diagram.svg`,
+      "image/svg+xml;charset=utf-8",
+    );
     showToast("SVG downloaded");
   };
 
@@ -589,10 +611,10 @@ export function App() {
 
               <DiagramCanvas
                 mermaidSource={result.mermaid}
-                nodes={result.graph.nodes}
                 isDark={theme === "dark"}
                 onSelectFile={setInspectedFile}
                 svgContainerRef={svgContainerRef}
+                geometryRef={geometryRef}
               />
             </section>
 
