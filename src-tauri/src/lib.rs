@@ -1,6 +1,6 @@
 pub mod core;
 
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::core::analyzer::generate_local_diagram;
 use crate::core::scanner::{browse_local_dirs, read_local_inspector_path};
@@ -60,6 +60,12 @@ pub fn run_gui(initial_target_path: Option<String>) {
         .manage(LaunchState {
             cwd,
             initial_target_path,
+        })
+        .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_focus();
+            }
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_config,

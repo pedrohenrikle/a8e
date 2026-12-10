@@ -1,6 +1,6 @@
 [package]
 name = "a8e"
-version = "1.0.0"
+version = "1.0.1"
 description = "100% offline, stateless local codebase architecture diagram visualizer"
 authors = ["Pedro Klein"]
 license = "MIT"
@@ -13,6 +13,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [[bin]]
 name = "a8e"
 path = "src/main.rs"
+
+[features]
+# Required for standalone release binaries so Tauri embeds ../dist instead of opening devUrl
+custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
