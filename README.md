@@ -1,12 +1,12 @@
 # a8e
 
-**100% offline, stateless local codebase architecture visualizer** — native **Tauri v2 + Rust** desktop app & CLI in a single **~5 MB** binary.
+**100% offline, stateless local codebase architecture visualizer** — native **Rust + Tauri v2** desktop app & CLI in a single **~5 MB** binary.
 
 Zero LLM calls, zero external network requests, zero databases, zero API keys — your code never leaves your machine.
 
 ## Features
 
-- **Tiny native binary (~5 MB)**: Rust static analyzer + Tauri v2 native desktop window + embedded React/Mermaid/ELK UI compiled with LTO & strip.
+- **Tiny native binary (~5 MB)**: Rust static analyzer + Tauri v2 desktop window + embedded React/Mermaid/ELK UI compiled with LTO & strip.
 - **Instant offline architecture diagrams (~50 ms)**:
   - Respects `.gitignore`, ignores build/vendor/binary/sensitive files (`.env*`, keys, certificates).
   - Heuristic architectural ranking + 2-round multi-language static import & reference resolver (TypeScript/JavaScript/JSX/TSX, Python, Rust, Go, Java/Kotlin/Scala, C/C++, PHP, Ruby, C#, Swift).
@@ -56,14 +56,14 @@ a8e . --markdown
 a8e . --json
 ```
 
-## Development
+## Development (Tauri v2)
 
 ```bash
 bun install
-bun run dev        # Browser dev mode (Vite + Bun API)
+bun run dev        # Launches Tauri v2 desktop window with Vite HMR + Rust rebuild
 bun run typecheck  # TypeScript check
-bun test           # Frontend/TS tests
-bun run test:rust  # Rust static analyzer unit tests
+bun test           # Frontend tests (roles, IDE syntax highlighter, Mermaid sanitizer)
+bun run test:rust  # Rust static analyzer & compiler unit tests
 bun run build      # Build frontend + Tauri v2 release binary to bin/a8e
 ```
 

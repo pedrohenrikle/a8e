@@ -1,102 +1,43 @@
-import { z } from "zod";
+export type DiagramNodeShape =
+  | "box"
+  | "database"
+  | "queue"
+  | "document"
+  | "circle"
+  | "hexagon";
 
-export const MAX_GRAPH_GROUPS = 10;
-export const MAX_GRAPH_NODES = 34;
-export const MAX_GRAPH_EDGES = 48;
-export const MAX_GRAPH_LABEL_LENGTH = 72;
-export const MAX_GRAPH_TYPE_LENGTH = 72;
-export const MAX_GRAPH_DESCRIPTION_LENGTH = 240;
-export const MAX_GRAPH_PATH_LENGTH = 512;
+export type DiagramEdgeStyle = "solid" | "dashed";
 
-export function normalizeDiagramText(value: string): string {
-  return value
-    .replace(/[\u0000-\u001f\u007f]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+export interface DiagramGraphGroup {
+  id: string;
+  label: string;
+  description: string | null;
 }
 
-function renderableDiagramTextSchema(maxLength: number) {
-  return z
-    .string()
-    .trim()
-    .min(1)
-    .max(maxLength)
-    .refine((value) => normalizeDiagramText(value).length > 0, {
-      message: "Must contain visible text.",
-    });
+export interface DiagramGraphNode {
+  id: string;
+  label: string;
+  type: string;
+  description: string | null;
+  groupId: string | null;
+  path: string | null;
+  shape: DiagramNodeShape | null;
 }
 
-export const diagramNodeShapeSchema = z.enum([
-  "box",
-  "database",
-  "queue",
-  "document",
-  "circle",
-  "hexagon",
-]);
+export interface DiagramGraphEdge {
+  from: string;
+  to: string;
+  label: string | null;
+  description: string | null;
+  style: DiagramEdgeStyle | null;
+  evidencePath: string | null;
+}
 
-export const diagramEdgeStyleSchema = z.enum(["solid", "dashed"]);
-
-export const diagramGroupSchema = z.object({
-  id: z
-    .string()
-    .trim()
-    .regex(/^[a-z][a-z0-9_]*$/),
-  label: renderableDiagramTextSchema(MAX_GRAPH_LABEL_LENGTH),
-  description: z.string().trim().max(MAX_GRAPH_DESCRIPTION_LENGTH).nullable(),
-});
-
-export const diagramNodeSchema = z.object({
-  id: z
-    .string()
-    .trim()
-    .regex(/^[a-z][a-z0-9_]*$/),
-  label: renderableDiagramTextSchema(MAX_GRAPH_LABEL_LENGTH),
-  type: renderableDiagramTextSchema(MAX_GRAPH_TYPE_LENGTH),
-  description: z.string().trim().max(MAX_GRAPH_DESCRIPTION_LENGTH).nullable(),
-  groupId: z
-    .string()
-    .trim()
-    .regex(/^[a-z][a-z0-9_]*$/)
-    .nullable(),
-  path: z.string().trim().min(1).max(MAX_GRAPH_PATH_LENGTH).nullable(),
-  shape: diagramNodeShapeSchema.nullable(),
-});
-
-export const diagramEdgeSchema = z.object({
-  from: z
-    .string()
-    .trim()
-    .regex(/^[a-z][a-z0-9_]*$/),
-  to: z
-    .string()
-    .trim()
-    .regex(/^[a-z][a-z0-9_]*$/),
-  label: renderableDiagramTextSchema(MAX_GRAPH_LABEL_LENGTH).nullable(),
-  description: z.string().trim().max(MAX_GRAPH_DESCRIPTION_LENGTH).nullable(),
-  style: diagramEdgeStyleSchema.nullable(),
-  evidencePath: z
-    .string()
-    .trim()
-    .max(MAX_GRAPH_PATH_LENGTH)
-    .nullable()
-    .default(null),
-});
-
-export const diagramGraphSchema = z.object({
-  groups: z.array(diagramGroupSchema).max(MAX_GRAPH_GROUPS),
-  nodes: z.array(diagramNodeSchema).min(1).max(MAX_GRAPH_NODES),
-  edges: z.array(diagramEdgeSchema).max(MAX_GRAPH_EDGES),
-});
-
-export type DiagramNodeShape = z.infer<typeof diagramNodeShapeSchema>;
-export type DiagramEdgeStyle = z.infer<typeof diagramEdgeStyleSchema>;
-export type DiagramGraphGroup = z.infer<typeof diagramGroupSchema>;
-export type DiagramGraphNode = z.infer<typeof diagramNodeSchema>;
-export type DiagramGraphEdge = z.infer<typeof diagramEdgeSchema>;
-export type DiagramGraph = z.infer<typeof diagramGraphSchema>;
-
-export type RepositoryPathType = "blob" | "tree";
+export interface DiagramGraph {
+  groups: DiagramGraphGroup[];
+  nodes: DiagramGraphNode[];
+  edges: DiagramGraphEdge[];
+}
 
 export interface UploadedLocalFile {
   path: string;
@@ -107,7 +48,7 @@ export interface UploadedLocalFile {
 export interface GenerateRequestPayload {
   /** Analyze a local directory directly on disk. */
   rootPath?: string;
-  /** Or analyze files uploaded in-memory from the browser folder picker. */
+  /** Or analyze files uploaded in-memory from the folder picker. */
   projectName?: string;
   files?: UploadedLocalFile[];
 }
