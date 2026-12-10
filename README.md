@@ -1,6 +1,6 @@
 # a8e
 
-**100% offline, stateless local codebase architecture visualizer** — native **Rust + Tauri v2** desktop app & CLI in a single **~5 MB** binary.
+**100% offline, stateless local codebase architecture visualizer** — native **Rust + Tauri v2** desktop app & CLI in a single **~5 MB** binary for **Linux, macOS, and Windows**.
 
 Zero LLM calls, zero external network requests, zero databases, zero API keys — your code never leaves your machine.
 
@@ -19,14 +19,42 @@ Zero LLM calls, zero external network requests, zero databases, zero API keys �
 
 ## Install
 
-### Download prebuilt binary (Linux x64, ~5 MB)
+Download from [GitHub Releases](https://github.com/pedrohenrikle/a8e/releases/latest):
 
-Requires standard Linux desktop libraries (`gtk3`, `webkit2gtk-4.1`).
+### Linux (x64)
+
+Requires standard desktop libraries (`gtk3`, `webkit2gtk-4.1`).
 
 ```bash
 curl -fsSL https://github.com/pedrohenrikle/a8e/releases/latest/download/a8e-linux-x64 -o ~/.local/bin/a8e
 chmod +x ~/.local/bin/a8e
 ```
+
+### macOS (Apple Silicon — M1/M2/M3/M4)
+
+```bash
+curl -fsSL https://github.com/pedrohenrikle/a8e/releases/latest/download/a8e-macos-arm64 -o /usr/local/bin/a8e
+chmod +x /usr/local/bin/a8e
+xattr -d com.apple.quarantine /usr/local/bin/a8e 2>/dev/null || true
+```
+
+### macOS (Intel x64)
+
+```bash
+curl -fsSL https://github.com/pedrohenrikle/a8e/releases/latest/download/a8e-macos-x64 -o /usr/local/bin/a8e
+chmod +x /usr/local/bin/a8e
+xattr -d com.apple.quarantine /usr/local/bin/a8e 2>/dev/null || true
+```
+
+### Windows (x64 — PowerShell)
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$env:LOCALAPPDATA\a8e" | Out-Null
+Invoke-WebRequest -Uri "https://github.com/pedrohenrikle/a8e/releases/latest/download/a8e-windows-x64.exe" -OutFile "$env:LOCALAPPDATA\a8e\a8e.exe"
+[Environment]::SetEnvironmentVariable("Path", $env:Path + ";$env:LOCALAPPDATA\a8e", "User")
+```
+
+*(Restart your terminal after updating `Path`, then run `a8e .` from any folder.)*
 
 ### Build from source (requires [Rust](https://rustup.rs) + [Bun](https://bun.sh))
 

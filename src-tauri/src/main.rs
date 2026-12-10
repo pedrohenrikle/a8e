@@ -1,5 +1,3 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
 use std::fs;
 use std::path::PathBuf;
 
@@ -52,7 +50,8 @@ fn resolve_dir(input: &str) -> Result<String, String> {
     if !canonical.is_dir() {
         return Err(format!("Not a directory: {}", canonical.display()));
     }
-    Ok(canonical.to_string_lossy().into_owned())
+    let s = canonical.to_string_lossy().into_owned();
+    Ok(s.strip_prefix(r"\\?\").unwrap_or(&s).to_string())
 }
 
 fn main() {

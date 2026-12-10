@@ -108,6 +108,11 @@ pub fn normalize_rel_path(p: &str) -> String {
     s.to_string()
 }
 
+pub fn clean_path_string(p: &Path) -> String {
+    let s = p.to_string_lossy().into_owned();
+    s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+}
+
 pub fn resolve_safe_local_path(root_dir: &str, relative_path: &str) -> Option<PathBuf> {
     let cleaned = normalize_rel_path(relative_path);
     if cleaned.is_empty() || cleaned.contains('\0') {
@@ -258,7 +263,7 @@ pub fn scan_local_directory(root_input: &str) -> Result<LocalRepoData, String> {
 
     Ok(LocalRepoData {
         project_name,
-        root_path: Some(resolved_root.to_string_lossy().into_owned()),
+        root_path: Some(clean_path_string(&resolved_root)),
         source_kind: "disk".to_string(),
         path_types,
         file_sizes,
@@ -388,7 +393,7 @@ pub fn browse_local_dirs(raw_path: Option<&str>) -> Result<BrowseDirsResponse, S
         }
         directories.push(DirEntryItem {
             name: name.clone(),
-            path: resolved.join(&name).to_string_lossy().into_owned(),
+            path: clean_path_string(&resolved.join(&name)),
         });
     }
     directories.sort_by(|a, b| a.name.cmp(&b.name));
@@ -397,10 +402,10 @@ pub fn browse_local_dirs(raw_path: Option<&str>) -> Result<BrowseDirsResponse, S
     let parent = resolved
         .parent()
         .filter(|p| *p != resolved.as_path())
-        .map(|p| p.to_string_lossy().into_owned());
+        .map(clean_path_string);
 
     Ok(BrowseDirsResponse {
-        current: resolved.to_string_lossy().into_owned(),
+        current: clean_path_string(&resolved),
         parent,
         directories,
     })
