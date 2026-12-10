@@ -1,0 +1,36 @@
+{
+  "name": "a8e",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "100% offline, stateless local codebase architecture diagram generator and standalone binary",
+  "scripts": {
+    "dev": "bun run scripts/dev.ts",
+    "dev:server": "bun --watch src/server/index.ts",
+    "dev:web": "bunx vite",
+    "build:web": "bunx vite build",
+    "build:embed": "bun run scripts/embed-assets.ts",
+    "build:bin": "bun run build:web && bun run build:embed && bun build --compile --minify --outfile bin/a8e src/cli.ts && bun run scripts/embed-assets.ts --reset",
+    "build": "bun run build:bin",
+    "start": "NODE_ENV=production bun run src/cli.ts",
+    "typecheck": "bunx tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "dompurify": "^3.5.1",
+    "elkjs": "^0.12.0",
+    "lucide-react": "^1.88.0",
+    "mermaid": "^12.4.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^4.5.2",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}
