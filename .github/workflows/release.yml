@@ -10,113 +10,152 @@ on:
         description: "Release tag to build and attach binaries to (e.g. v1.0.0)"
         required: true
         default: "v1.0.0"
+      platform:
+        description: "Platform(s) to build"
+        required: true
+        type: choice
+        default: "all"
+        options:
+          - all
+          - linux
+          - windows
+          - macos
 
 permissions:
   contents: write
 
 jobs:
-  build:
-    name: Build ${{ matrix.asset }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            bin_name: a8e
-            asset: a8e-linux-x64
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            bin_name: a8e.exe
-            asset: a8e-windows-x64.exe
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            bin_name: a8e
-            asset: a8e-macos-arm64
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            bin_name: a8e
-            asset: a8e-macos-x64
-
+  build-linux:
+    name: Build a8e-linux-x64
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
+    runs-on: ubuntu-22.04
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Install Linux Tauri dependencies
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: x86_64-unknown-linux-gnu
 
-      - name: Cache Cargo registry & target
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
 
-      - name: Install frontend dependencies & build dist
+      - name: Build frontend & Rust Tauri binary
         run: |
           bun install --frozen-lockfile
           bun run build:web
-
-      - name: Build Tauri v2 release binary (${{ matrix.target }})
-        run: cargo build --release --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
-
-      - name: Stage release binary
-        shell: bash
-        run: |
+          cargo build --release --manifest-path src-tauri/Cargo.toml --target x86_64-unknown-linux-gnu
           mkdir -p release-assets
-          cp "src-tauri/target/${{ matrix.target }}/release/${{ matrix.bin_name }}" "release-assets/${{ matrix.asset }}"
-          ls -lh "release-assets/${{ matrix.asset }}"
+          cp src-tauri/target/x86_64-unknown-linux-gnu/release/a8e release-assets/a8e-linux-x64
+          ./release-assets/a8e-linux-x64 --version
+          ./release-assets/a8e-linux-x64 . --mermaid | head -n 5
 
-      - name: Smoke test native binary (when host matches target)
-        if: matrix.target != 'x86_64-apple-darwin'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a8e-linux-x64
+          path: release-assets/a8e-linux-x64
+
+  build-windows:
+    name: Build a8e-windows-x64.exe
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Build frontend & Rust Tauri binary
         shell: bash
         run: |
-          "./release-assets/${{ matrix.asset }}" --version
-          "./release-assets/${{ matrix.asset }}" . --mermaid | head -n 5
+          bun install --frozen-lockfile
+          bun run build:web
+          cargo build --release --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
+          mkdir -p release-assets
+          cp src-tauri/target/x86_64-pc-windows-msvc/release/a8e.exe release-assets/a8e-windows-x64.exe
+          ./release-assets/a8e-windows-x64.exe --version
+          ./release-assets/a8e-windows-x64.exe . --mermaid | head -n 5
 
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
-          path: release-assets/${{ matrix.asset }}
+          name: a8e-windows-x64.exe
+          path: release-assets/a8e-windows-x64.exe
+
+  build-macos:
+    name: Build macOS (arm64 + x64)
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Build frontend & both macOS binaries (arm64 + x64)
+        run: |
+          bun install --frozen-lockfile
+          bun run build:web
+          cargo build --release --manifest-path src-tauri/Cargo.toml --target x86_64-apple-darwin
+          cargo build --release --manifest-path src-tauri/Cargo.toml --target aarch64-apple-darwin
+          mkdir -p release-assets
+          cp src-tauri/target/x86_64-apple-darwin/release/a8e release-assets/a8e-macos-x64
+          cp src-tauri/target/aarch64-apple-darwin/release/a8e release-assets/a8e-macos-arm64
+          ls -lh release-assets/
+          ./release-assets/a8e-macos-x64 --version
+          ./release-assets/a8e-macos-x64 . --mermaid | head -n 5
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a8e-macos
+          path: release-assets/a8e-macos-*
 
   publish:
     name: Publish GitHub Release
-    needs: build
+    needs: [build-linux, build-windows, build-macos]
+    if: always() && (needs.build-linux.result == 'success' || needs.build-windows.result == 'success' || needs.build-macos.result == 'success')
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Download all platform binaries
+      - name: Download built binaries
         uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
 
-      - name: List release assets & checksums
-        run: |
-          ls -lh artifacts/
-          (cd artifacts && sha256sum a8e-* > SHA256SUMS.txt)
-          cat artifacts/SHA256SUMS.txt
-
-      - name: Create or update GitHub Release
+      - name: Upload binaries to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
+          ls -lh artifacts/
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" artifacts/* --clobber
           else
