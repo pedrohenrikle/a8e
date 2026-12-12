@@ -189,6 +189,7 @@ jobs:
       - name: Download built binaries
         uses: actions/download-artifact@v4
         with:
+          pattern: a8e-*
           path: artifacts
           merge-multiple: true
 
@@ -204,9 +205,9 @@ jobs:
         run: |
           ls -lh artifacts/
           if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" artifacts/* --repo "${{ github.repository }}" --clobber
+            gh release upload "$RELEASE_TAG" artifacts/a8e-* artifacts/SHA256SUMS.txt --repo "${{ github.repository }}" --clobber
           else
-            gh release create "$RELEASE_TAG" artifacts/* \
+            gh release create "$RELEASE_TAG" artifacts/a8e-* artifacts/SHA256SUMS.txt \
               --repo "${{ github.repository }}" \
               --title "a8e $RELEASE_TAG" \
               --generate-notes
