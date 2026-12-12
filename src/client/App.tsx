@@ -70,7 +70,7 @@ const IGNORED_UPLOAD_SEGMENTS = new Set([
 ]);
 
 const TEXT_EXT =
-  /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|kts|swift|cs|cpp|cc|c|h|hpp|rb|php|ex|exs|scala|clj|vue|svelte|proto|graphql|json|toml|yaml|yml|md|mdx|txt|rst|gradle|xml|sql|sh|css|scss|html)$/i;
+  /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|kts|swift|cs|cpp|cc|c|h|hpp|rb|php|ex|exs|scala|clj|vue|svelte|proto|graphql|tf|tfvars|hcl|sqf|fsm|ext|sql|psql|plsql|ddl|dml|sh|bash|zsh|ksh|fish|json|toml|yaml|yml|md|mdx|txt|rst|gradle|xml|css|scss|html)$/i;
 
 export function App() {
   const [theme, setTheme] = useState<"light" | "dark">(() =>

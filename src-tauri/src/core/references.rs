@@ -56,6 +56,77 @@ static PHP_REQ_RE: Lazy<Regex> = Lazy::new(|| {
 });
 static RUBY_REQ_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"\brequire_relative\s*\(?\s*["']([^"'\n]+)["']"#).unwrap());
+static TF_SOURCE_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?m)^\s*(?:source|config_path)\s*=\s*"([^"\n]{1,300})""#).unwrap()
+});
+static TF_FILE_FN_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"\b(?:file|templatefile|filebase64|fileset)\s*\(\s*"([^"\n]{1,300})""#).unwrap()
+});
+static TF_PARENT_FN_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"\bfind_in_parent_folders\s*\(\s*"([^"\n]{1,200})""#).unwrap()
+});
+static TF_VAR_REF_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\bvar\.[A-Za-z_]\w*").unwrap());
+static TF_LOCAL_REF_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\blocal\.[A-Za-z_]\w*").unwrap());
+static SH_SOURCE_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?m)^[\t ]*(?:source|\.)[\t ]+["']?([^\s"'#;|&()]{1,300})["']?"#).unwrap()
+});
+static SH_EXEC_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?:^|[\s;&|(])(?:(?:bash|sh|zsh|ksh|fish)\s+(?:-[a-zA-Z]+\s+)*)?["']?((?:\.\.?/|\$\{?[A-Za-z_]\w*\}?/|[A-Za-z0-9_.-]+/)*[^\s"'#;|&()]+\.(?:sh|bash|zsh|ksh|fish))["']?"#).unwrap()
+});
+static SH_SQL_FILE_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?:-f|<)\s*["']?([^\s"'#;|&()]+\.(?:sql|psql|ddl|dml))["']?"#).unwrap()
+});
+static SH_TF_CHDIR_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"\b(?:terraform|tofu)\s+-chdir=["']?([^\s"'#;|&()]+)["']?"#).unwrap()
+});
+static SH_PY_EXEC_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"\bpython3?\s+["']?([^\s"'#;|&()]+\.py)["']?"#).unwrap()
+});
+static SQL_INCLUDE_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?im)^[\t ]*(?:\\ir?|SOURCE|\.read)[\t ]+["']?([^\s"'#;]+)["']?"#).unwrap()
+});
+static SQL_DBT_REF_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"\{\{\s*ref\(\s*['"]([^'"]+)['"](?:\s*,\s*['"]([^'"]+)['"])?\s*\)\s*\}\}"#).unwrap()
+});
+static SQL_DBT_SOURCE_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"\{\{\s*source\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*\)\s*\}\}"#).unwrap()
+});
+static SQL_TABLE_REF_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)\b(?:FROM|JOIN|INTO|UPDATE|REFERENCES|CALL|EXEC(?:UTE)?)\s+(?:[A-Za-z_]\w*\.)?["`\[]?([A-Za-z_][A-Za-z0-9_]{1,64})["`\]]?"#).unwrap()
+});
+static SQF_INCLUDE_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?m)^[\t ]*#[\t ]*include[\t ]+["<]([^">\n]+)[">]"#).unwrap()
+});
+static SQF_PREP_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"\b(?:PREP|PREP_MAIN|FUNC|QFUNC|DFUNC)\s*\(\s*([A-Za-z_]\w*)\s*\)").unwrap()
+});
+static SQF_SUBPREP_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"\bSUBPREP\s*\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s*\)").unwrap()
+});
+static SQF_EFUNC_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"\b(?:EFUNC|QEFUNC|DEFUNC|FUNC_INNER)\s*\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s*\)").unwrap()
+});
+static SQF_PATHTOF_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"\b(?:PATHTOF|QPATHTOF)\s*\(\s*([^)\n]+?)\s*\)").unwrap()
+});
+static SQF_PATHTOEF_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"\b(?:PATHTOEF|QPATHTOEF)\s*\(\s*([A-Za-z_]\w*)\s*,\s*([^)\n]+?)\s*\)").unwrap()
+});
+static SQF_EXECVM_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)\b(?:execVM|preprocessFileLineNumbers|preprocessFile)\s*\(?\s*["']([^"'\n]+)["']"#).unwrap()
+});
+static SQF_FNC_CALL_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"\b([A-Za-z][A-Za-z0-9]*)_([A-Za-z][A-Za-z0-9_]*)_fnc_([A-Za-z_]\w*)\b").unwrap()
+});
+static SQF_SIMPLE_FNC_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"\b([A-Za-z][A-Za-z0-9]*)_fnc_([A-Za-z_]\w*)\b").unwrap()
+});
+static SHELL_VAR_PREFIX_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"^(?:\$\{?[A-Za-z_]\w*\}?|\$\([^)]+\))/"#).unwrap()
+});
+static SQL_PREFIX_STRIP_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^(?:v?\d+[_-]+|(?:create|alter|drop|init|seed|insert|query|view|fn|sp|proc)_+)").unwrap()
+});
 static BLOCK_COMMENT_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?s)/\*.*?\*/").unwrap());
 static LINE_COMMENT_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"//[^\n]*").unwrap());
 static PASCAL_WORD_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b[A-Z][A-Za-z0-9]{2,}\b").unwrap());
@@ -121,6 +192,25 @@ pub struct ReferenceResolver {
     trees: HashSet<String>,
     by_stem: HashMap<String, Vec<String>>,
     type_files: HashMap<&'static str, HashMap<String, Option<String>>>,
+    sql_by_name: HashMap<String, Option<String>>,
+    sqf_by_comp_func: HashMap<(String, String), String>,
+    has_sqf: bool,
+}
+
+fn sqf_addon_root(path: &str) -> Option<(String, String)> {
+    let parts: Vec<&str> = path.split('/').collect();
+    for i in 0..parts.len().saturating_sub(1) {
+        if matches!(
+            parts[i].to_lowercase().as_str(),
+            "addons" | "optionals" | "compats"
+        ) && i + 1 < parts.len()
+        {
+            let root = parts[..=i + 1].join("/");
+            let comp = parts[i + 1].to_lowercase();
+            return Some((root, comp));
+        }
+    }
+    None
 }
 
 impl ReferenceResolver {
@@ -129,6 +219,9 @@ impl ReferenceResolver {
         let mut trees = HashSet::new();
         let mut by_stem: HashMap<String, Vec<String>> = HashMap::new();
         let mut type_files: HashMap<&'static str, HashMap<String, Option<String>>> = HashMap::new();
+        let mut sql_by_name: HashMap<String, Option<String>> = HashMap::new();
+        let mut sqf_by_comp_func: HashMap<(String, String), String> = HashMap::new();
+        let mut has_sqf = false;
 
         for (path, kind) in path_types {
             if *kind == PathKind::Tree {
@@ -138,6 +231,43 @@ impl ReferenceResolver {
             blobs.insert(path.clone());
             let stem = stem_of(path).to_string();
             by_stem.entry(stem.clone()).or_default().push(path.clone());
+
+            let ext = extension_of(path);
+            if matches!(ext.as_str(), ".sqf" | ".fsm" | ".ext") {
+                has_sqf = true;
+                if ext == ".sqf" {
+                    let lower_stem = stem.to_lowercase();
+                    if let Some((_, comp)) = sqf_addon_root(path) {
+                        let func_name = lower_stem
+                            .strip_prefix("fnc_")
+                            .or_else(|| lower_stem.strip_prefix("fn_"))
+                            .unwrap_or(&lower_stem)
+                            .to_string();
+                        sqf_by_comp_func
+                            .entry((comp, func_name))
+                            .or_insert_with(|| path.clone());
+                    }
+                }
+            }
+
+            if matches!(ext.as_str(), ".sql" | ".psql" | ".plsql" | ".ddl" | ".dml") {
+                let lower_stem = stem.to_lowercase();
+                let normalized = SQL_PREFIX_STRIP_RE.replace(&lower_stem, "").into_owned();
+                for key in [lower_stem, normalized] {
+                    if key.len() < 2 {
+                        continue;
+                    }
+                    match sql_by_name.get(&key) {
+                        None => {
+                            sql_by_name.insert(key, Some(path.clone()));
+                        }
+                        Some(Some(existing)) if existing != path => {
+                            sql_by_name.insert(key, None);
+                        }
+                        _ => {}
+                    }
+                }
+            }
 
             if let Some(fam) = type_family(path) {
                 if TYPE_NAME_RE.is_match(&stem) && stem.chars().any(|c| c.is_ascii_lowercase()) {
@@ -156,6 +286,9 @@ impl ReferenceResolver {
             trees,
             by_stem,
             type_files,
+            sql_by_name,
+            sqf_by_comp_func,
+            has_sqf,
         }
     }
 
@@ -650,6 +783,426 @@ impl ReferenceResolver {
         }
     }
 
+    fn resolve_tf_target(&self, dir: &str, raw_spec: &str) -> Option<String> {
+        let cleaned = raw_spec
+            .trim()
+            .replace("${path.module}/", "./")
+            .replace("${path.root}/", "")
+            .replace("${path.cwd}/", "")
+            .replace('\\', "/");
+        // Strip Terraform //submodule syntax into a combined relative path
+        let normalized = cleaned.replace("//", "/");
+        let spec = normalized.trim_end_matches('/');
+        if spec.is_empty()
+            || spec.starts_with("http://")
+            || spec.starts_with("https://")
+            || spec.starts_with("git::")
+            || spec.starts_with("github.com/")
+            || spec.starts_with("registry.terraform.io/")
+        {
+            return None;
+        }
+
+        let resolved = if spec.starts_with('.') {
+            join_rel(dir, spec)?
+        } else {
+            spec.trim_start_matches('/').to_string()
+        };
+
+        if self.blobs.contains(&resolved) {
+            return Some(resolved);
+        }
+        for entry in ["main.tf", "terragrunt.hcl", "variables.tf", "outputs.tf"] {
+            let cand = format!("{}/{}", resolved, entry);
+            if self.blobs.contains(&cand) {
+                return Some(cand);
+            }
+        }
+        if self.trees.contains(&resolved) {
+            let prefix = format!("{}/", resolved);
+            let mut first_tf: Option<&String> = None;
+            for b in &self.blobs {
+                if b.starts_with(&prefix)
+                    && b.ends_with(".tf")
+                    && !b[prefix.len()..].contains('/')
+                    && first_tf.map_or(true, |cur| b < cur)
+                {
+                    first_tf = Some(b);
+                }
+            }
+            if let Some(f) = first_tf {
+                return Some(f.clone());
+            }
+            return Some(resolved);
+        }
+        self.by_suffix(&resolved)
+    }
+
+    fn resolve_terraform(
+        &self,
+        path: &str,
+        text: &str,
+        out: &mut Vec<String>,
+        seen: &mut HashSet<String>,
+    ) {
+        let dir = dirname(path);
+        for caps in TF_SOURCE_RE.captures_iter(text) {
+            if let Some(target) = self.resolve_tf_target(dir, &caps[1]) {
+                if seen.insert(target.clone()) {
+                    out.push(target);
+                }
+            }
+        }
+        for caps in TF_FILE_FN_RE.captures_iter(text) {
+            if let Some(target) = self.resolve_tf_target(dir, &caps[1]) {
+                if seen.insert(target.clone()) {
+                    out.push(target);
+                }
+            }
+        }
+        for caps in TF_PARENT_FN_RE.captures_iter(text) {
+            let fname = &caps[1];
+            let mut cur = dir;
+            loop {
+                let cand = if cur.is_empty() {
+                    fname.to_string()
+                } else {
+                    format!("{}/{}", cur, fname)
+                };
+                if cand != path && self.blobs.contains(&cand) {
+                    if seen.insert(cand.clone()) {
+                        out.push(cand);
+                    }
+                    break;
+                }
+                if cur.is_empty() {
+                    break;
+                }
+                cur = dirname(cur);
+            }
+        }
+        // Sibling variables.tf / locals.tf wiring within the same Terraform module directory
+        let base_name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+        if base_name != "variables.tf" && TF_VAR_REF_RE.is_match(text) {
+            let sib = if dir.is_empty() {
+                "variables.tf".to_string()
+            } else {
+                format!("{}/variables.tf", dir)
+            };
+            if self.blobs.contains(&sib) && seen.insert(sib.clone()) {
+                out.push(sib);
+            }
+        }
+        if base_name != "locals.tf" && TF_LOCAL_REF_RE.is_match(text) {
+            let sib = if dir.is_empty() {
+                "locals.tf".to_string()
+            } else {
+                format!("{}/locals.tf", dir)
+            };
+            if self.blobs.contains(&sib) && seen.insert(sib.clone()) {
+                out.push(sib);
+            }
+        }
+    }
+
+    fn resolve_shell_path(&self, dir: &str, raw: &str) -> Option<String> {
+        let stripped = SHELL_VAR_PREFIX_RE.replace(raw.trim(), "").into_owned();
+        let cleaned = stripped.replace('\\', "/");
+        if cleaned.is_empty()
+            || cleaned.starts_with('/')
+            || cleaned.contains('$')
+            || cleaned.starts_with('-')
+        {
+            return None;
+        }
+        if let Some(rel) = join_rel(dir, &cleaned) {
+            if self.blobs.contains(&rel) {
+                return Some(rel);
+            }
+        }
+        let from_root = cleaned.trim_start_matches("./");
+        if self.blobs.contains(from_root) {
+            return Some(from_root.to_string());
+        }
+        self.by_suffix(from_root)
+    }
+
+    fn resolve_shell(
+        &self,
+        path: &str,
+        text: &str,
+        out: &mut Vec<String>,
+        seen: &mut HashSet<String>,
+    ) {
+        let dir = dirname(path);
+        for caps in SH_SOURCE_RE.captures_iter(text) {
+            if let Some(file) = self.resolve_shell_path(dir, &caps[1]) {
+                if seen.insert(file.clone()) {
+                    out.push(file);
+                }
+            }
+        }
+        for caps in SH_EXEC_RE.captures_iter(text) {
+            if let Some(file) = self.resolve_shell_path(dir, &caps[1]) {
+                if seen.insert(file.clone()) {
+                    out.push(file);
+                }
+            }
+        }
+        for caps in SH_SQL_FILE_RE.captures_iter(text) {
+            if let Some(file) = self.resolve_shell_path(dir, &caps[1]) {
+                if seen.insert(file.clone()) {
+                    out.push(file);
+                }
+            }
+        }
+        for caps in SH_TF_CHDIR_RE.captures_iter(text) {
+            if let Some(target) = self.resolve_tf_target(dir, &caps[1]) {
+                if seen.insert(target.clone()) {
+                    out.push(target);
+                }
+            }
+        }
+        for caps in SH_PY_EXEC_RE.captures_iter(text) {
+            if let Some(file) = self.resolve_shell_path(dir, &caps[1]) {
+                if seen.insert(file.clone()) {
+                    out.push(file);
+                }
+            }
+        }
+    }
+
+    fn resolve_sql(
+        &self,
+        path: &str,
+        text: &str,
+        out: &mut Vec<String>,
+        seen: &mut HashSet<String>,
+    ) {
+        let dir = dirname(path);
+        for caps in SQL_INCLUDE_RE.captures_iter(text) {
+            let raw = caps[1].trim().trim_end_matches(';');
+            if let Some(file) = self.resolve_shell_path(dir, raw) {
+                if seen.insert(file.clone()) {
+                    out.push(file);
+                }
+            }
+        }
+        for caps in SQL_DBT_REF_RE.captures_iter(text) {
+            let model = caps.get(2).map(|m| m.as_str()).unwrap_or(&caps[1]).to_lowercase();
+            if let Some(Some(file)) = self.sql_by_name.get(&model) {
+                if seen.insert(file.clone()) {
+                    out.push(file.clone());
+                }
+            }
+        }
+        for caps in SQL_DBT_SOURCE_RE.captures_iter(text) {
+            let table = caps[2].to_lowercase();
+            if let Some(Some(file)) = self.sql_by_name.get(&table) {
+                if seen.insert(file.clone()) {
+                    out.push(file.clone());
+                }
+            }
+        }
+        // Strip SQL -- line comments and /* */ block comments before matching table/view references
+        let no_block = BLOCK_COMMENT_RE.replace_all(text, " ");
+        let mut cleaned = String::with_capacity(no_block.len());
+        for line in no_block.lines() {
+            let code = line.split("--").next().unwrap_or(line);
+            cleaned.push_str(code);
+            cleaned.push('\n');
+        }
+        for caps in SQL_TABLE_REF_RE.captures_iter(&cleaned) {
+            let ident = caps[1].to_lowercase();
+            if matches!(
+                ident.as_str(),
+                "select" | "where" | "set" | "values" | "table" | "view" | "index" | "dual"
+                    | "unnest" | "generate_series" | "lateral" | "only" | "temp" | "temporary"
+                    | "if" | "not" | "exists" | "as" | "on" | "using" | "inner" | "left"
+                    | "right" | "outer" | "cross" | "full" | "union" | "all"
+            ) {
+                continue;
+            }
+            if let Some(Some(file)) = self.sql_by_name.get(&ident) {
+                if file != path && seen.insert(file.clone()) {
+                    out.push(file.clone());
+                }
+            }
+        }
+    }
+
+    fn resolve_arma_virtual_path(
+        &self,
+        dir: &str,
+        addon_root: Option<&str>,
+        raw: &str,
+    ) -> Option<String> {
+        let mut norm = raw.trim().trim_matches('"').trim_matches('\'').replace('\\', "/");
+        if norm.is_empty() {
+            return None;
+        }
+        // Strip Arma PBO virtual prefixes like \z\ace\addons\... or \x\cba\addons\...
+        let lower = norm.to_lowercase();
+        if let Some(idx) = lower.find("/addons/") {
+            norm = norm[idx + 1..].to_string();
+        } else if let Some(idx) = lower.find("/optionals/") {
+            norm = norm[idx + 1..].to_string();
+        } else if let Some(idx) = lower.find("/compats/") {
+            norm = norm[idx + 1..].to_string();
+        } else {
+            norm = norm.trim_start_matches('/').to_string();
+        }
+
+        if self.blobs.contains(&norm) {
+            return Some(norm);
+        }
+        if let Some(rel) = join_rel(dir, &norm) {
+            if self.blobs.contains(&rel) {
+                return Some(rel);
+            }
+        }
+        if let Some(root) = addon_root {
+            if let Some(rel) = join_rel(root, &norm) {
+                if self.blobs.contains(&rel) {
+                    return Some(rel);
+                }
+            }
+        }
+        self.by_suffix(&norm)
+    }
+
+    fn resolve_sqf_func(&self, comp: &str, name: &str) -> Option<String> {
+        let comp_l = comp.to_lowercase();
+        let name_l = name.to_lowercase();
+        if let Some(hit) = self.sqf_by_comp_func.get(&(comp_l.clone(), name_l.clone())) {
+            return Some(hit.clone());
+        }
+        for prefix in ["fnc_", "fn_"] {
+            let f = format!("{}/functions/{}{}.sqf", comp_l, prefix, name_l);
+            if let Some(hit) = self.by_suffix(&f) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
+    fn resolve_sqf(
+        &self,
+        path: &str,
+        text: &str,
+        out: &mut Vec<String>,
+        seen: &mut HashSet<String>,
+    ) {
+        let dir = dirname(path);
+        let addon = sqf_addon_root(path);
+        let addon_root = addon.as_ref().map(|(r, _)| r.as_str());
+        let current_comp = addon.as_ref().map(|(_, c)| c.as_str());
+
+        let no_block = BLOCK_COMMENT_RE.replace_all(text, " ");
+        let stripped = LINE_COMMENT_RE.replace_all(&no_block, " ");
+
+        // #include directives (both relative and \z\mod\addons\... virtual paths)
+        for caps in SQF_INCLUDE_RE.captures_iter(&stripped) {
+            if let Some(file) = self.resolve_arma_virtual_path(dir, addon_root, &caps[1]) {
+                if file != path && seen.insert(file.clone()) {
+                    out.push(file);
+                }
+            }
+        }
+
+        // CBA / ACE3 same-component macros: PREP(foo), FUNC(foo), QFUNC(foo)
+        if let Some(comp) = current_comp {
+            for caps in SQF_PREP_RE.captures_iter(&stripped) {
+                if let Some(file) = self.resolve_sqf_func(comp, &caps[1]) {
+                    if file != path && seen.insert(file.clone()) {
+                        out.push(file);
+                    }
+                }
+            }
+            for caps in SQF_SUBPREP_RE.captures_iter(&stripped) {
+                let sub = &caps[1];
+                let fname = &caps[2];
+                if let Some(root) = addon_root {
+                    let cand = format!("{}/functions/{}/fnc_{}.sqf", root, sub, fname);
+                    if self.blobs.contains(&cand) && cand != path && seen.insert(cand.clone()) {
+                        out.push(cand);
+                    }
+                }
+            }
+        }
+
+        // Cross-component macros: EFUNC(comp, foo), QEFUNC(comp, foo), FUNC_INNER(comp, foo)
+        for caps in SQF_EFUNC_RE.captures_iter(&stripped) {
+            if let Some(file) = self.resolve_sqf_func(&caps[1], &caps[2]) {
+                if file != path && seen.insert(file.clone()) {
+                    out.push(file);
+                }
+            }
+        }
+
+        // PATHTOF(...) and PATHTOEF(comp, ...)
+        for caps in SQF_PATHTOF_RE.captures_iter(&stripped) {
+            if let Some(file) = self.resolve_arma_virtual_path(dir, addon_root, &caps[1]) {
+                if file != path && seen.insert(file.clone()) {
+                    out.push(file);
+                }
+            }
+        }
+        for caps in SQF_PATHTOEF_RE.captures_iter(&stripped) {
+            let comp = caps[1].trim();
+            let rel = caps[2].trim().replace('\\', "/");
+            let cand = format!("addons/{}/{}", comp, rel.trim_start_matches('/'));
+            let found = if self.blobs.contains(&cand) {
+                Some(cand)
+            } else {
+                self.by_suffix(&format!("{}/{}", comp, rel.trim_start_matches('/')))
+            };
+            if let Some(file) = found {
+                if file != path && seen.insert(file.clone()) {
+                    out.push(file);
+                }
+            }
+        }
+
+        // Vanilla SQF execVM / preprocessFile / preprocessFileLineNumbers
+        for caps in SQF_EXECVM_RE.captures_iter(&stripped) {
+            if let Some(file) = self.resolve_arma_virtual_path(dir, addon_root, &caps[1]) {
+                if file != path && seen.insert(file.clone()) {
+                    out.push(file);
+                }
+            }
+        }
+
+        // Direct compiled function calls: ace_medical_fnc_addDamage or TAG_fnc_foo
+        for caps in SQF_FNC_CALL_RE.captures_iter(&stripped) {
+            let comp = &caps[2];
+            let fname = &caps[3];
+            if let Some(file) = self.resolve_sqf_func(comp, fname) {
+                if file != path && seen.insert(file.clone()) {
+                    out.push(file);
+                }
+            }
+        }
+        for caps in SQF_SIMPLE_FNC_RE.captures_iter(&stripped) {
+            let tag = &caps[1];
+            if tag.eq_ignore_ascii_case("bis") {
+                continue;
+            }
+            let fname = &caps[2];
+            for prefix in ["fnc_", "fn_"] {
+                let key = format!("{}{}", prefix, fname);
+                if let Some(cands) = self.by_stem.get(&key) {
+                    if cands.len() == 1 {
+                        let file = &cands[0];
+                        if file.ends_with(".sqf") && file != path && seen.insert(file.clone()) {
+                            out.push(file.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub fn resolve(&self, path: &str, text: &str) -> Vec<String> {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
@@ -664,8 +1217,19 @@ impl ReferenceResolver {
             self.resolve_rust(path, text, &mut out, &mut seen);
         } else if ext == ".go" {
             self.resolve_go(text, &mut out, &mut seen);
+        } else if matches!(ext.as_str(), ".tf" | ".tfvars" | ".hcl") {
+            self.resolve_terraform(path, text, &mut out, &mut seen);
+        } else if matches!(ext.as_str(), ".sh" | ".bash" | ".zsh" | ".ksh" | ".fish") {
+            self.resolve_shell(path, text, &mut out, &mut seen);
+        } else if matches!(ext.as_str(), ".sql" | ".psql" | ".plsql" | ".ddl" | ".dml") {
+            self.resolve_sql(path, text, &mut out, &mut seen);
+        } else if matches!(ext.as_str(), ".sqf" | ".fsm" | ".ext") {
+            self.resolve_sqf(path, text, &mut out, &mut seen);
         } else if matches!(ext.as_str(), ".c" | ".cc" | ".cpp" | ".h" | ".hpp") {
             self.resolve_include(path, text, &mut out, &mut seen);
+            if self.has_sqf {
+                self.resolve_sqf(path, text, &mut out, &mut seen);
+            }
         } else if ext == ".rb" {
             self.resolve_ruby(path, text, &mut out, &mut seen);
         }

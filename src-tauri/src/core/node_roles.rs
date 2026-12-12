@@ -78,22 +78,22 @@ pub fn role_spec(role: NodeRoleId) -> NodeRoleSpec {
 }
 
 static STORAGE_PATH_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(?:^|[/._-])(?:store|storage|db|database|redis|upstash|postgres|sqlite|r2|s3|cache|prisma|drizzle|mongo|kv|state|index-?store|catalog)(?:$|[/._-])").unwrap()
+    Regex::new(r"(?i)(?:^|[/._-])(?:store|storage|db|database|redis|upstash|postgres|sqlite|r2|s3|cache|prisma|drizzle|mongo|kv|state|index-?store|catalog)(?:$|[/._-])|\.(?:sql|psql|plsql|ddl|dml)$").unwrap()
 });
 static STORAGE_TEXT_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)\b(?:database|storage|cache|redis|sqlite|postgres|store)\b").unwrap()
+    Regex::new(r"(?i)\b(?:database|storage|cache|redis|sqlite|postgres|store|sql|schema)\b").unwrap()
 });
 static WORKER_PATH_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(?:^|[/._-])(?:worker|workers|queue|job|jobs|cron|scheduler|broker|bus|sse|stream|realtime|presence|webhook)(?:$|[/._-])").unwrap()
+    Regex::new(r"(?i)(?:^|[/._-])(?:worker|workers|queue|job|jobs|cron|scheduler|broker|bus|sse|stream|realtime|presence|webhook)(?:$|[/._-])|\.(?:sh|bash|zsh|ksh|fish)$").unwrap()
 });
 static WORKER_TEXT_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)\b(?:worker|queue|scheduler|stream|sse|webhook|background)\b").unwrap()
+    Regex::new(r"(?i)\b(?:worker|queue|scheduler|stream|sse|webhook|background|shell)\b").unwrap()
 });
 static API_DIR_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(?:^|/)(?:api|routes?|router|controllers?|handlers?|middleware|proxy|gateway)/").unwrap()
+    Regex::new(r"(?i)(?:^|/)(?:api|routes?|router|controllers?|handlers?|middleware|proxy|gateway|infra|terraform|modules)/").unwrap()
 });
 static API_NAME_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(?:^|[/._-])(?:route|router|server|app-server|orchestrator|pipeline|planner|gateway|proxy|controller|handler|dispatcher|endpoint|mcp)(?:$|[/._-])").unwrap()
+    Regex::new(r"(?i)(?:^|[/._-])(?:route|router|server|app-server|orchestrator|pipeline|planner|gateway|proxy|controller|handler|dispatcher|endpoint|mcp)(?:$|[/._-])|\.(?:tf|tfvars|hcl)$").unwrap()
 });
 static SHARED_DIR_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)(?:^|/)(?:shared|types?|utils?|lib|helpers?|config|constants?|schemas?|styles?)/").unwrap()

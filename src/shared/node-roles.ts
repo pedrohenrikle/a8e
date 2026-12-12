@@ -106,34 +106,34 @@ export function classifyNodeRole(
   // 1. Explicit database / storage / cache / state
   if (
     node.shape === "database" ||
-    /(?:^|[/._-])(?:store|storage|db|database|redis|upstash|postgres|sqlite|r2|s3|cache|prisma|drizzle|mongo|kv|state|index-?store|catalog)(?:$|[/._-])/.test(
+    /(?:^|[/._-])(?:store|storage|db|database|redis|upstash|postgres|sqlite|r2|s3|cache|prisma|drizzle|mongo|kv|state|index-?store|catalog)(?:$|[/._-])|\.(?:sql|psql|plsql|ddl|dml)$/.test(
       pathLower,
     ) ||
-    /\b(?:database|storage|cache|redis|sqlite|postgres|store)\b/.test(textLower)
+    /\b(?:database|storage|cache|redis|sqlite|postgres|store|sql|schema)\b/.test(textLower)
   ) {
     return "storage";
   }
 
-  // 2. Workers, queues, streams, schedulers, background jobs
+  // 2. Workers, queues, streams, schedulers, background jobs, shell scripts
   if (
     node.shape === "queue" ||
-    /(?:^|[/._-])(?:worker|workers|queue|job|jobs|cron|scheduler|broker|bus|sse|stream|realtime|presence|webhook)(?:$|[/._-])/.test(
+    /(?:^|[/._-])(?:worker|workers|queue|job|jobs|cron|scheduler|broker|bus|sse|stream|realtime|presence|webhook)(?:$|[/._-])|\.(?:sh|bash|zsh|ksh|fish)$/.test(
       pathLower,
     ) ||
-    /\b(?:worker|queue|scheduler|stream|sse|webhook|background)\b/.test(
+    /\b(?:worker|queue|scheduler|stream|sse|webhook|background|shell)\b/.test(
       textLower,
     )
   ) {
     return "worker_async";
   }
 
-  // 3. API endpoints, routers, orchestrators, pipelines, gateways, servers
+  // 3. API endpoints, routers, orchestrators, pipelines, gateways, servers, infrastructure
   if (
     node.shape === "hexagon" ||
-    /(?:^|\/)(?:api|routes?|router|controllers?|handlers?|middleware|proxy|gateway)\//.test(
+    /(?:^|\/)(?:api|routes?|router|controllers?|handlers?|middleware|proxy|gateway|infra|terraform|modules)\//.test(
       pathLower,
     ) ||
-    /(?:^|[/._-])(?:route|router|server|app-server|orchestrator|pipeline|planner|gateway|proxy|controller|handler|dispatcher|endpoint|mcp)(?:$|[/._-])/.test(
+    /(?:^|[/._-])(?:route|router|server|app-server|orchestrator|pipeline|planner|gateway|proxy|controller|handler|dispatcher|endpoint|mcp)(?:$|[/._-])|\.(?:tf|tfvars|hcl)$/.test(
       pathLower,
     )
   ) {

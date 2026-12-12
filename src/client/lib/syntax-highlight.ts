@@ -23,6 +23,8 @@ export interface LanguageInfo {
     | "rust"
     | "go"
     | "c_like"
+    | "hcl"
+    | "sqf"
     | "json"
     | "css"
     | "html"
@@ -99,13 +101,27 @@ export function detectLanguage(filePath: string): LanguageInfo {
     case ".sh":
     case ".bash":
     case ".zsh":
+    case ".ksh":
+    case ".fish":
       return { id: "shell", label: "Shell" };
     case ".yml":
     case ".yaml":
     case ".toml":
       return { id: "yaml", label: ext === ".toml" ? "TOML" : "YAML" };
     case ".sql":
+    case ".psql":
+    case ".plsql":
+    case ".ddl":
+    case ".dml":
       return { id: "sql", label: "SQL" };
+    case ".tf":
+    case ".tfvars":
+    case ".hcl":
+      return { id: "hcl", label: ext === ".hcl" ? "HCL" : "Terraform" };
+    case ".sqf":
+    case ".fsm":
+    case ".ext":
+      return { id: "sqf", label: "SQF" };
     default:
       if (base === "dockerfile") return { id: "shell", label: "Dockerfile" };
       if (base === "makefile") return { id: "shell", label: "Makefile" };
@@ -156,17 +172,40 @@ const KEYWORDS: Record<string, Set<string>> = {
   ]),
   shell: new Set([
     "if", "then", "else", "elif", "fi", "for", "in", "do", "done", "while",
-    "case", "esac", "function", "return", "export", "local", "readonly", "set",
-    "unset", "echo", "exit", "FROM", "RUN", "COPY", "ADD", "WORKDIR", "ENV",
-    "ARG", "EXPOSE", "CMD", "ENTRYPOINT", "USER", "AS",
+    "until", "select", "case", "esac", "function", "return", "export", "local",
+    "readonly", "declare", "typeset", "set", "unset", "source", "exec", "eval",
+    "trap", "shift", "break", "continue", "echo", "printf", "read", "exit",
+    "FROM", "RUN", "COPY", "ADD", "WORKDIR", "ENV", "ARG", "EXPOSE", "CMD",
+    "ENTRYPOINT", "USER", "AS",
   ]),
   sql: new Set([
-    "SELECT", "FROM", "WHERE", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "ON",
-    "AS", "AND", "OR", "NOT", "IN", "IS", "NULL", "INSERT", "INTO", "VALUES",
-    "UPDATE", "SET", "DELETE", "CREATE", "TABLE", "INDEX", "ALTER", "DROP",
-    "ORDER", "BY", "GROUP", "HAVING", "LIMIT", "OFFSET", "PRIMARY", "KEY",
-    "FOREIGN", "REFERENCES", "DISTINCT", "UNION", "CASE", "WHEN", "THEN",
-    "ELSE", "END", "TRUE", "FALSE",
+    "SELECT", "FROM", "WHERE", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "FULL",
+    "CROSS", "ON", "USING", "AS", "AND", "OR", "NOT", "IN", "IS", "NULL",
+    "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE", "CREATE", "REPLACE",
+    "TABLE", "VIEW", "MATERIALIZED", "INDEX", "FUNCTION", "PROCEDURE", "TRIGGER",
+    "SCHEMA", "TEMP", "TEMPORARY", "ALTER", "DROP", "ORDER", "BY", "GROUP",
+    "HAVING", "LIMIT", "OFFSET", "PRIMARY", "KEY", "FOREIGN", "REFERENCES",
+    "CONSTRAINT", "UNIQUE", "CHECK", "DEFAULT", "CASCADE", "DISTINCT", "UNION",
+    "ALL", "WITH", "RECURSIVE", "EXISTS", "CASE", "WHEN", "THEN", "ELSE", "END",
+    "BEGIN", "COMMIT", "ROLLBACK", "RETURN", "RETURNS", "CALL", "EXEC", "EXECUTE",
+    "OVER", "PARTITION", "TRUE", "FALSE",
+  ]),
+  hcl: new Set([
+    "resource", "data", "module", "variable", "output", "locals", "provider",
+    "terraform", "backend", "required_providers", "required_version", "dynamic",
+    "content", "lifecycle", "provisioner", "connection", "moved", "import",
+    "check", "assert", "precondition", "postcondition", "for_each", "count",
+    "depends_on", "source", "version", "for", "in", "if", "true", "false", "null",
+    "include", "dependency", "inputs", "generate", "remote_state",
+  ]),
+  sqf: new Set([
+    "params", "private", "if", "then", "else", "exitWith", "for", "from", "to",
+    "step", "do", "forEach", "while", "switch", "case", "default", "call",
+    "spawn", "execVM", "waitUntil", "try", "catch", "throw", "select", "count",
+    "true", "false", "nil", "isNil", "isNull", "objNull", "grpNull", "player",
+    "and", "or", "not", "in", "class", "compile", "compileFinal",
+    "preprocessFile", "preprocessFileLineNumbers", "publicVariable",
+    "missionNamespace", "getVariable", "setVariable", "_this", "_x", "_forEachIndex",
   ]),
 };
 
@@ -383,8 +422,8 @@ function tokenizeCodeLine(
 ): SyntaxToken[] {
   const tokens: SyntaxToken[] = [];
   const keywords = KEYWORDS[lang] ?? KEYWORDS.ts!;
-  const hashComment = lang === "python" || lang === "shell";
-  const slashComment = !hashComment && lang !== "sql";
+  const hashComment = lang === "python" || lang === "shell" || lang === "hcl";
+  const slashComment = lang !== "python" && lang !== "shell";
   const dashComment = lang === "sql";
 
   let i = 0;
@@ -462,6 +501,16 @@ function tokenizeCodeLine(
       continue;
     }
 
+    // Preprocessor directives in SQF / C-like (#include, #define, #ifdef, #endif)
+    if ((lang === "sqf" || lang === "c_like") && ch === "#") {
+      const m = /^#[A-Za-z_]\w*/.exec(line.slice(i));
+      if (m) {
+        pushToken(tokens, "decorator", m[0]);
+        i += m[0].length;
+        continue;
+      }
+    }
+
     // Decorators / attributes (@decorator, #[...])
     if (ch === "@") {
       const m = /^@[A-Za-z_][\w.]*/.exec(line.slice(i));
@@ -509,6 +558,12 @@ function tokenizeCodeLine(
 
       if (keywords.has(lookup)) {
         pushToken(tokens, "keyword", word);
+      } else if (
+        lang === "sqf" &&
+        /^[A-Z][A-Z0-9_]{2,}$/.test(word) &&
+        /^\s*\(/.test(after)
+      ) {
+        pushToken(tokens, "decorator", word);
       } else if (BUILTIN_TYPES.has(word)) {
         pushToken(tokens, "type", word);
       } else if (/^\s*\(/.test(after)) {

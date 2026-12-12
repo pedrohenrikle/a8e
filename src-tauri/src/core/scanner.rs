@@ -10,7 +10,7 @@ use super::types::{
     UploadedLocalFile,
 };
 
-pub const MAX_SCAN_ENTRIES: usize = 12_000;
+pub const MAX_SCAN_ENTRIES: usize = 25_000;
 pub const MAX_README_BYTES: usize = 128_000;
 pub const MAX_LOCAL_FILE_BYTES: usize = 512_000;
 
@@ -47,6 +47,9 @@ const ALWAYS_IGNORED_DIRS: &[&str] = &[
     "Pods",
     ".wrangler",
     ".open-next",
+    ".terraform",
+    ".terragrunt-cache",
+    ".hemttout",
 ];
 
 fn is_always_ignored(name: &str) -> bool {

@@ -1,6 +1,6 @@
 [package]
 name = "a8e"
-version = "1.1.1"
+version = "1.2.0"
 description = "100% offline, stateless local codebase architecture diagram visualizer"
 authors = ["Pedro Klein"]
 license = "MIT"

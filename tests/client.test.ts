@@ -104,6 +104,33 @@ describe("IDE syntax highlighting", () => {
       lines[0]?.some((t) => t.kind === "type" && t.text === "Result"),
     ).toBe(true);
   });
+
+  test("highlights Terraform (HCL) and SQF accurately", () => {
+    const tf = highlightSourceLines(
+      `# network\nresource "aws_vpc" "main" {\n  cidr_block = var.cidr\n}`,
+      "infra/main.tf",
+    );
+    expect(tf.language.label).toBe("Terraform");
+    expect(tf.lines[0]?.[0]?.kind).toBe("comment");
+    expect(
+      tf.lines[1]?.some((t) => t.kind === "keyword" && t.text === "resource"),
+    ).toBe(true);
+
+    const sqf = highlightSourceLines(
+      `#include "script_component.hpp"\nparams ["_unit"];\n[_unit] call EFUNC(common,displayText);`,
+      "addons/medical/functions/fnc_addDamage.sqf",
+    );
+    expect(sqf.language.label).toBe("SQF");
+    expect(
+      sqf.lines[0]?.some((t) => t.kind === "decorator" && t.text === "#include"),
+    ).toBe(true);
+    expect(
+      sqf.lines[1]?.some((t) => t.kind === "keyword" && t.text === "params"),
+    ).toBe(true);
+    expect(
+      sqf.lines[2]?.some((t) => t.kind === "decorator" && t.text === "EFUNC"),
+    ).toBe(true);
+  });
 });
 
 describe("Mermaid source sanitization & local link decoding", () => {

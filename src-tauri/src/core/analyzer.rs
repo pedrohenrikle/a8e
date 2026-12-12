@@ -31,10 +31,10 @@ static EXCLUDED_RE: Lazy<Regex> = Lazy::new(|| {
 static BARREL_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)(?:^|/)(?:index|mod|__init__)\.[^/]+$").unwrap());
 static SOURCE_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|kts|swift|cs|cpp|cc|c|h|hpp|rb|php|ex|exs|scala|clj|vue|svelte|proto|graphql)$").unwrap()
+    Regex::new(r"(?i)\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|kts|swift|cs|cpp|cc|c|h|hpp|rb|php|ex|exs|scala|clj|vue|svelte|proto|graphql|tf|tfvars|hcl|sh|bash|zsh|ksh|fish|sql|psql|plsql|ddl|dml|sqf|fsm|ext)$").unwrap()
 });
 static MANIFEST_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(?:^|/)(?:package\.json|Cargo\.toml|go\.mod|pyproject\.toml|requirements\.txt|build\.gradle(?:\.kts)?|mix\.exs|composer\.json|Gemfile|CMakeLists\.txt)$").unwrap()
+    Regex::new(r"(?i)(?:^|/)(?:package\.json|Cargo\.toml|go\.mod|pyproject\.toml|requirements\.txt|build\.gradle(?:\.kts)?|mix\.exs|composer\.json|Gemfile|CMakeLists\.txt|hemtt\.toml|addon\.toml)$").unwrap()
 });
 static SENSITIVE_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)(?:^|/)(?:.*(?:secrets?|credentials?|passwords?|private[_-]?key).*|\.env.*|.*\.(?:pem|key|p12|pfx))$").unwrap()
@@ -77,6 +77,20 @@ static SCORE_HEALTH_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)(?:^|/)(?:healthz?|readyz?|livez?)(?:/|\.)").unwrap());
 static SCORE_SCRIPTS_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)(?:^|/)scripts?/").unwrap());
+static SCORE_SHELL_OR_SQF_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)\.(?:sh|bash|zsh|ksh|fish|sqf|sql|psql|ddl|dml|tf|hcl)$").unwrap());
+static SCORE_SQF_ENTRY_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^(?:xeh_(?:preinit|postinit|prep)|init(?:server|playerlocal|player)?|description\.ext|cfgfunctions|cfgeventhandlers|config\.cpp)").unwrap()
+});
+static SCORE_TF_ENTRY_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^(?:main|providers?|backend|network|cluster|vpc|database|iam)\.tf$|^terragrunt\.hcl$").unwrap()
+});
+static SCORE_SH_ENTRY_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^(?:entrypoint|install|setup|deploy|run|start|bootstrap|init|build)\.(?:sh|bash|zsh)$").unwrap()
+});
+static SCORE_SQL_ENTRY_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^(?:schema|init|main|database|seed|tables|views)\.(?:sql|psql|ddl)$").unwrap()
+});
 static SCORE_TESTCLIENT_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)^(?:testclient|conftest)\.").unwrap());
 static SCORE_JVM_ACT_RE: Lazy<Regex> =
@@ -137,8 +151,34 @@ fn score_path(path: &str) -> f64 {
     if SCORE_HEALTH_RE.is_match(path) {
         value -= 30.0;
     }
-    if SCORE_SCRIPTS_RE.is_match(path) {
+    if SCORE_SCRIPTS_RE.is_match(path) && !SCORE_SHELL_OR_SQF_RE.is_match(name) {
         value -= 35.0;
+    }
+    if SCORE_SQF_ENTRY_RE.is_match(name) {
+        value += 26.0;
+    } else if name.to_lowercase().starts_with("fnc_") && name.to_lowercase().ends_with(".sqf") {
+        value += 14.0;
+    }
+    if SCORE_TF_ENTRY_RE.is_match(name) {
+        value += 26.0;
+    } else if name.to_lowercase().ends_with(".tf") {
+        value += 12.0;
+    }
+    if SCORE_SH_ENTRY_RE.is_match(name) {
+        value += 24.0;
+    } else if matches!(
+        name.rsplit('.').next().unwrap_or("").to_lowercase().as_str(),
+        "sh" | "bash" | "zsh"
+    ) {
+        value += 10.0;
+    }
+    if SCORE_SQL_ENTRY_RE.is_match(name) {
+        value += 24.0;
+    } else if matches!(
+        name.rsplit('.').next().unwrap_or("").to_lowercase().as_str(),
+        "sql" | "psql" | "plsql" | "ddl" | "dml"
+    ) {
+        value += 12.0;
     }
     if SCORE_TESTCLIENT_RE.is_match(name) {
         value -= 35.0;
@@ -202,6 +242,40 @@ fn rank_source_paths(repo: &LocalRepoData, limit: usize) -> (Vec<String>, usize)
             base,
             manifest: MANIFEST_RE.is_match(path),
         });
+    }
+
+    // Fallback for SQL-only repositories whose .sql files live inside migrations/
+    if candidates.is_empty() {
+        for (path, kind) in &repo.path_types {
+            let low = path.to_lowercase();
+            if *kind != PathKind::Blob
+                || SENSITIVE_RE.is_match(path)
+                || !(low.ends_with(".sql") || low.ends_with(".psql") || low.ends_with(".ddl"))
+            {
+                continue;
+            }
+            discovered += 1;
+            let size = repo.file_sizes.get(path).copied();
+            if size.map_or(false, |s| s > MAX_LOCAL_FILE_BYTES) {
+                continue;
+            }
+            let value = score_path(path);
+            let directory = match path.rfind('/') {
+                Some(idx) => path[..idx].to_string(),
+                None => String::new(),
+            };
+            let area = directory.split('/').take(2).collect::<Vec<_>>().join("/");
+            let sz = size.unwrap_or(0) as f64;
+            let base = value + (1.0 + sz / 1000.0).log2().min(10.0);
+            candidates.push(Candidate {
+                path: path.clone(),
+                directory,
+                area,
+                score: value,
+                base,
+                manifest: false,
+            });
+        }
     }
 
     let mut priorities: Vec<f64> = candidates.iter().map(|c| c.base).collect();
@@ -327,7 +401,7 @@ fn to_valid_id(raw: &str, used: &mut HashSet<String>, prefix: &str) -> String {
 }
 
 static ACRONYM_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)^(?:api|ui|cli|db|sql|mcp|sse|og|r2|s3|ai|llm|rag|http|url|svg|png|css|html|json|auth|jwt|oauth|sdk|rpc|ws|kv)$").unwrap()
+    Regex::new(r"(?i)^(?:api|ui|cli|db|sql|mcp|sse|og|r2|s3|ai|llm|rag|http|url|svg|png|css|html|json|auth|jwt|oauth|sdk|rpc|ws|kv|sqf|xeh|cba|ace|pbo|hcl|tf|vpc|iam|eks|ecs|rds|sqs|sns|cdn|dns|tls|ssl|sh|dbt|ddl|dml|cte|udf)$").unwrap()
 });
 static CAMEL_SPLIT_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"([a-z0-9])([A-Z])").unwrap());
@@ -417,6 +491,41 @@ fn label_for_path(file_path: &str, text: Option<&str>) -> String {
     {
         return "Backend IPC".to_string();
     }
+    // SQF / Arma 3 readable labels
+    if ext == "sqf" {
+        if let Some(stripped) = lower_stem.strip_prefix("fnc_").or_else(|| lower_stem.strip_prefix("fn_")) {
+            let orig_suffix = &stem[stem.len() - stripped.len()..];
+            return humanize_segment(orig_suffix).chars().take(48).collect();
+        }
+        if lower_stem.starts_with("xeh_") && !parent.is_empty() && parent != "addons" {
+            return format!("{} {}", humanize_segment(parent), humanize_segment(stem))
+                .chars()
+                .take(48)
+                .collect();
+        }
+    }
+    if matches!(lower_stem.as_str(), "xeh_prep" | "cfgfunctions" | "cfgeventhandlers")
+        && !parent.is_empty()
+        && parent != "addons"
+    {
+        return format!("{} {}", humanize_segment(parent), humanize_segment(stem))
+            .chars()
+            .take(48)
+            .collect();
+    }
+    // Terraform readable labels (include module/env folder for main.tf, variables.tf, outputs.tf)
+    if matches!(ext.as_str(), "tf" | "hcl")
+        && matches!(
+            lower_stem.as_str(),
+            "main" | "variables" | "outputs" | "providers" | "backend" | "locals" | "terragrunt"
+        )
+        && !parent.is_empty()
+    {
+        return format!("{} {}", humanize_segment(parent), humanize_segment(stem))
+            .chars()
+            .take(48)
+            .collect();
+    }
 
     let label = if GENERIC_STEM_RE.is_match(stem) && !parent.is_empty() {
         let clean_parent = if parent == "src" && !grand.is_empty() {
@@ -469,6 +578,74 @@ static CORE_LAYER_RE: Lazy<Regex> = Lazy::new(|| {
 fn infer_group_key(file_path: &str, text: Option<&str>) -> String {
     let lower = file_path.to_lowercase();
     let content = text.unwrap_or("");
+    let parts: Vec<&str> = file_path.split('/').collect();
+
+    // Arma 3 / SQF modular addons: addons/<component>/...
+    for i in 0..parts.len().saturating_sub(1) {
+        if matches!(
+            parts[i].to_lowercase().as_str(),
+            "addons" | "optionals" | "compats"
+        ) && i + 1 < parts.len()
+        {
+            return format!("addon_{}", parts[i + 1].to_lowercase());
+        }
+    }
+    if lower.starts_with("extensions/") {
+        return "rust_extensions".to_string();
+    }
+
+    // Terraform / HCL grouping
+    if lower.ends_with(".tf") || lower.ends_with(".tfvars") || lower.ends_with(".hcl") {
+        if lower.contains("/modules/") || lower.starts_with("modules/") {
+            return "tf_modules".to_string();
+        }
+        if lower.contains("/environments/")
+            || lower.starts_with("environments/")
+            || lower.contains("/envs/")
+            || lower.starts_with("envs/")
+        {
+            return "tf_environments".to_string();
+        }
+        if parts.len() <= 1 {
+            return "tf_root".to_string();
+        }
+        return format!("tf_{}", parts[0].to_lowercase());
+    }
+
+    // SQL / dbt grouping
+    if lower.ends_with(".sql")
+        || lower.ends_with(".psql")
+        || lower.ends_with(".plsql")
+        || lower.ends_with(".ddl")
+        || lower.ends_with(".dml")
+    {
+        if lower.contains("/staging/") || lower.contains("stg_") {
+            return "sql_staging".to_string();
+        }
+        if lower.contains("/marts/") || lower.contains("/analytics/") {
+            return "sql_marts".to_string();
+        }
+        if lower.contains("/views/") {
+            return "sql_views".to_string();
+        }
+        if lower.contains("/functions/") || lower.contains("/procedures/") {
+            return "sql_routines".to_string();
+        }
+        return "sql_schema".to_string();
+    }
+
+    // Shell / Bash grouping
+    if lower.ends_with(".sh")
+        || lower.ends_with(".bash")
+        || lower.ends_with(".zsh")
+        || lower.ends_with(".ksh")
+        || lower.ends_with(".fish")
+    {
+        if lower.contains("/lib/") || lower.contains("/helpers/") || lower.contains("/common/") {
+            return "shell_lib".to_string();
+        }
+        return "shell_scripts".to_string();
+    }
 
     // Tauri / desktop runtime bridge
     if lower.starts_with("src-tauri/src/") {
@@ -512,7 +689,6 @@ fn infer_group_key(file_path: &str, text: Option<&str>) -> String {
         return "api_server".to_string();
     }
 
-    let parts: Vec<&str> = file_path.split('/').collect();
     if parts.len() <= 1 {
         return "root".to_string();
     }
@@ -526,15 +702,40 @@ fn infer_group_key(file_path: &str, text: Option<&str>) -> String {
 }
 
 fn label_for_group_key(key: &str) -> String {
+    if let Some(comp) = key.strip_prefix("addon_") {
+        return format!("Addon · {}", humanize_segment(comp))
+            .chars()
+            .take(48)
+            .collect();
+    }
+    if let Some(tf_area) = key.strip_prefix("tf_") {
+        return match tf_area {
+            "root" => "Terraform Root".to_string(),
+            "modules" => "Terraform Modules".to_string(),
+            "environments" => "Terraform Environments".to_string(),
+            other => format!("Infra · {}", humanize_segment(other))
+                .chars()
+                .take(48)
+                .collect(),
+        };
+    }
     match key {
         "interactive_ui" => "Interactive UI".to_string(),
         "runtime_bridge" => "Runtime Bridge".to_string(),
         "rust_core" => "Rust Analysis Engine".to_string(),
+        "rust_extensions" => "Native Extensions".to_string(),
         "core_engine" => "Core Engine".to_string(),
         "shared_contracts" => "Shared Contracts".to_string(),
         "storage_state" => "Storage & State".to_string(),
         "api_server" => "API & Server".to_string(),
         "workers_pipeline" => "Workers & Pipelines".to_string(),
+        "sql_schema" => "SQL & Schema".to_string(),
+        "sql_staging" => "SQL Staging".to_string(),
+        "sql_marts" => "SQL Data Marts".to_string(),
+        "sql_views" => "SQL Views".to_string(),
+        "sql_routines" => "SQL Routines".to_string(),
+        "shell_scripts" => "Shell Automation".to_string(),
+        "shell_lib" => "Shell Libraries".to_string(),
         "root" => "Entry & Config".to_string(),
         other => other
             .split('/')
@@ -583,6 +784,12 @@ static SHAPE_HEX_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)(?:router|route|gateway|dispatcher|pipeline|orchestrat|planner|proxy)")
         .unwrap()
 });
+static SQL_CREATE_OBJ_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+|MATERIALIZED\s+)?(?:TABLE|VIEW|FUNCTION|PROCEDURE|TYPE)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:[A-Za-z_]\w*\.)?["`\[]?([A-Za-z_][A-Za-z0-9_]{1,64})["`\]]?"#).unwrap()
+});
+static SQL_USE_OBJ_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)\b(?:FROM|JOIN|INTO|UPDATE|REFERENCES|CALL|EXEC(?:UTE)?)\s+(?:[A-Za-z_]\w*\.)?["`\[]?([A-Za-z_][A-Za-z0-9_]{1,64})["`\]]?"#).unwrap()
+});
 static TAURI_CMD_ATTR_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?m)^\s*#\[tauri::command\]").unwrap());
 static BUILD_CONFIG_RE: Lazy<Regex> = Lazy::new(|| {
@@ -609,7 +816,48 @@ fn infer_edge_label(from_path: &str, to_path: &str) -> &'static str {
     let to_name = to_lower.rsplit('/').next().unwrap_or(&to_lower);
     let from_name = from_lower.rsplit('/').next().unwrap_or(&from_lower);
 
-    if to_name.starts_with("types.") || to_name.contains("schema") {
+    if to_name.ends_with(".tf") || to_name.ends_with(".hcl") || to_name.ends_with(".tfvars") {
+        if to_name == "variables.tf" {
+            "reads variables"
+        } else if to_name == "locals.tf" {
+            "uses locals"
+        } else if from_name.ends_with(".sh") || from_name.ends_with(".bash") {
+            "applies Terraform"
+        } else {
+            "provisions module"
+        }
+    } else if to_name.ends_with(".sql")
+        || to_name.ends_with(".psql")
+        || to_name.ends_with(".ddl")
+        || to_name.ends_with(".dml")
+    {
+        if from_name.ends_with(".sh") || from_name.ends_with(".bash") {
+            "executes SQL"
+        } else if from_name.ends_with(".tf") || from_name.ends_with(".hcl") {
+            "loads SQL"
+        } else {
+            "queries / refs"
+        }
+    } else if to_name.ends_with(".sh")
+        || to_name.ends_with(".bash")
+        || to_name.ends_with(".zsh")
+    {
+        if from_name.ends_with(".tf") || from_name.ends_with(".hcl") {
+            "runs provisioner"
+        } else {
+            "sources / runs"
+        }
+    } else if to_name.ends_with(".sqf") {
+        if from_name == "xeh_prep.hpp" || from_name == "cfgfunctions.hpp" {
+            "preps function"
+        } else {
+            "calls SQF"
+        }
+    } else if (from_name.ends_with(".sqf") || from_name.ends_with(".hpp") || from_name.ends_with(".cpp"))
+        && (to_name.contains("script_component") || to_name.contains("script_macro"))
+    {
+        "includes macros"
+    } else if to_name.starts_with("types.") || to_name.contains("schema") {
         if to_lower.contains("shared") {
             "imports shared types"
         } else if to_lower.contains("core") {
@@ -745,6 +993,27 @@ fn detect_stack(repo: &LocalRepoData, texts: &HashMap<String, String>) -> Vec<St
     }
     if ext_counts.get(".php").copied().unwrap_or(0) > 0 {
         add("PHP");
+    }
+    if ext_counts.get(".tf").copied().unwrap_or(0) + ext_counts.get(".hcl").copied().unwrap_or(0) > 0
+    {
+        add("Terraform");
+    }
+    if ext_counts.get(".sqf").copied().unwrap_or(0) > 0 {
+        add("SQF (Arma 3)");
+    }
+    if ext_counts.get(".sql").copied().unwrap_or(0)
+        + ext_counts.get(".psql").copied().unwrap_or(0)
+        + ext_counts.get(".ddl").copied().unwrap_or(0)
+        > 0
+    {
+        add("SQL");
+    }
+    if ext_counts.get(".sh").copied().unwrap_or(0)
+        + ext_counts.get(".bash").copied().unwrap_or(0)
+        + ext_counts.get(".zsh").copied().unwrap_or(0)
+        > 0
+    {
+        add("Shell");
     }
 
     if let Some(pkg_txt) = texts.get("package.json") {
@@ -1733,6 +2002,41 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
             }
         }
 
+        // Cross-file SQL object lineage (CREATE TABLE/VIEW/FUNCTION -> FROM/JOIN/REFERENCES/CALL)
+        let mut sql_defs: HashMap<String, String> = HashMap::new();
+        for p in &chosen_paths {
+            let low = p.to_lowercase();
+            if low.ends_with(".sql") || low.ends_with(".psql") || low.ends_with(".ddl") || low.ends_with(".dml") {
+                if let Some(txt) = texts.get(p) {
+                    for caps in SQL_CREATE_OBJ_RE.captures_iter(txt) {
+                        sql_defs.entry(caps[1].to_lowercase()).or_insert_with(|| p.clone());
+                    }
+                }
+            }
+        }
+        if !sql_defs.is_empty() {
+            for p in &chosen_paths {
+                let low = p.to_lowercase();
+                if !(low.ends_with(".sql") || low.ends_with(".psql") || low.ends_with(".ddl") || low.ends_with(".dml")) {
+                    continue;
+                }
+                if let Some(txt) = texts.get(p) {
+                    for caps in SQL_USE_OBJ_RE.captures_iter(txt) {
+                        let name = caps[1].to_lowercase();
+                        if let Some(def_path) = sql_defs.get(&name) {
+                            if def_path != p {
+                                if let (Some(fid), Some(tid)) =
+                                    (path_to_node_id.get(p), path_to_node_id.get(def_path))
+                                {
+                                    add_edge_with_label(fid, tid, "queries / refs", Some(p), false);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // External circular entry actor for real multi-module projects (e.g. Local Developer / User)
         if chosen_paths.len() >= 4 {
             let mut node_in_deg: HashMap<&str, usize> = HashMap::new();
@@ -1933,5 +2237,106 @@ mod tests {
         assert!(res.mermaid.contains("flowchart TD"));
         assert!(res.mermaid.contains("roleStorage"));
         assert!(res.mermaid.contains("#local-file/"));
+    }
+
+    #[test]
+    fn analyzes_sqf_ace3_style_addons() {
+        let res = generate_local_diagram(&GenerateRequestPayload {
+            root_path: None,
+            project_name: Some("ACE3".to_string()),
+            files: Some(vec![
+                UploadedLocalFile {
+                    path: "ACE3/addons/medical/XEH_PREP.hpp".to_string(),
+                    content: "PREP(addDamage);\nPREP(healUnit);\n".to_string(),
+                    size: None,
+                },
+                UploadedLocalFile {
+                    path: "ACE3/addons/medical/XEH_postInit.sqf".to_string(),
+                    content: "#include \"script_component.hpp\"\ncall FUNC(addDamage);\n".to_string(),
+                    size: None,
+                },
+                UploadedLocalFile {
+                    path: "ACE3/addons/medical/functions/fnc_addDamage.sqf".to_string(),
+                    content: "params [\"_unit\"];\n[_unit] call EFUNC(common,displayText);\n".to_string(),
+                    size: None,
+                },
+                UploadedLocalFile {
+                    path: "ACE3/addons/medical/functions/fnc_healUnit.sqf".to_string(),
+                    content: "params [\"_unit\"];\n[_unit] call FUNC(addDamage);\n".to_string(),
+                    size: None,
+                },
+                UploadedLocalFile {
+                    path: "ACE3/addons/common/XEH_PREP.hpp".to_string(),
+                    content: "PREP(displayText);\n".to_string(),
+                    size: None,
+                },
+                UploadedLocalFile {
+                    path: "ACE3/addons/common/functions/fnc_displayText.sqf".to_string(),
+                    content: "params [\"_text\"];\nhint _text;\n".to_string(),
+                    size: None,
+                },
+            ]),
+        })
+        .expect("should analyze SQF ACE3-style repo");
+
+        assert!(res.explanation.contains("SQF (Arma 3)"));
+        assert!(res.graph.nodes.iter().any(|n| n.path.as_deref() == Some("addons/medical/functions/fnc_addDamage.sqf")));
+        assert!(res.graph.nodes.iter().any(|n| n.path.as_deref() == Some("addons/common/functions/fnc_displayText.sqf")));
+        assert!(res.graph.groups.iter().any(|g| g.label.contains("Medical")));
+        assert!(res.graph.edges.len() >= 4, "expected SQF macro edges, got {}", res.graph.edges.len());
+    }
+
+    #[test]
+    fn analyzes_terraform_shell_and_sql_repo() {
+        let res = generate_local_diagram(&GenerateRequestPayload {
+            root_path: None,
+            project_name: Some("infra-platform".to_string()),
+            files: Some(vec![
+                UploadedLocalFile {
+                    path: "infra/main.tf".to_string(),
+                    content: "module \"vpc\" {\n  source = \"./modules/vpc\"\n  cidr = var.vpc_cidr\n}\nresource \"null_resource\" \"init\" {\n  triggers = { script = file(\"${path.module}/scripts/deploy.sh\") }\n}\n".to_string(),
+                    size: None,
+                },
+                UploadedLocalFile {
+                    path: "infra/variables.tf".to_string(),
+                    content: "variable \"vpc_cidr\" { type = string }\n".to_string(),
+                    size: None,
+                },
+                UploadedLocalFile {
+                    path: "infra/modules/vpc/main.tf".to_string(),
+                    content: "resource \"aws_vpc\" \"this\" { cidr_block = var.cidr }\n".to_string(),
+                    size: None,
+                },
+                UploadedLocalFile {
+                    path: "infra/scripts/deploy.sh".to_string(),
+                    content: "#!/usr/bin/env bash\nsource ./lib/common.sh\npsql -f sql/report.sql\n".to_string(),
+                    size: None,
+                },
+                UploadedLocalFile {
+                    path: "infra/scripts/lib/common.sh".to_string(),
+                    content: "log() { echo \"$1\"; }\n".to_string(),
+                    size: None,
+                },
+                UploadedLocalFile {
+                    path: "infra/sql/schema.sql".to_string(),
+                    content: "CREATE TABLE accounts (id INT PRIMARY KEY);\n".to_string(),
+                    size: None,
+                },
+                UploadedLocalFile {
+                    path: "infra/sql/report.sql".to_string(),
+                    content: "SELECT * FROM accounts;\n".to_string(),
+                    size: None,
+                },
+            ]),
+        })
+        .expect("should analyze Terraform + Shell + SQL repo");
+
+        assert!(res.explanation.contains("Terraform"));
+        assert!(res.explanation.contains("Shell"));
+        assert!(res.explanation.contains("SQL"));
+        assert!(res.graph.nodes.iter().any(|n| n.path.as_deref() == Some("modules/vpc/main.tf")));
+        assert!(res.graph.nodes.iter().any(|n| n.path.as_deref() == Some("scripts/deploy.sh")));
+        assert!(res.graph.nodes.iter().any(|n| n.path.as_deref() == Some("sql/report.sql")));
+        assert!(res.graph.edges.len() >= 5, "expected tf/sh/sql edges, got {}", res.graph.edges.len());
     }
 }
