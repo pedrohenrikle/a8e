@@ -20,6 +20,17 @@ on:
           - linux
           - windows
           - macos
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (e.g. v1.3.1)"
+        required: true
+        type: string
+      platform:
+        description: "Platform(s) to build (all, linux, windows, macos)"
+        required: false
+        type: string
+        default: "all"
 
 concurrency:
   group: release-${{ inputs.tag || github.ref }}
@@ -35,6 +46,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: oven-sh/setup-bun@v2
 
@@ -62,11 +75,13 @@ jobs:
   build-linux:
     name: Build a8e-linux-x64
     needs: [build-web]
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
+    if: (inputs.platform || 'all') == 'all' || inputs.platform == 'linux'
     runs-on: ubuntu-22.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Download prebuilt frontend dist
         uses: actions/download-artifact@v4
@@ -104,11 +119,13 @@ jobs:
   build-windows:
     name: Build a8e-windows-x64.exe
     needs: [build-web]
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows'
+    if: (inputs.platform || 'all') == 'all' || inputs.platform == 'windows'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Download prebuilt frontend dist
         uses: actions/download-artifact@v4
@@ -142,11 +159,13 @@ jobs:
   build-macos:
     name: Build a8e-macos-arm64
     needs: [build-web]
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
+    if: (inputs.platform || 'all') == 'all' || inputs.platform == 'macos'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Download prebuilt frontend dist
         uses: actions/download-artifact@v4
@@ -187,6 +206,7 @@ jobs:
       - name: Checkout release scripts (sparse)
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.tag || github.ref }}
           sparse-checkout: scripts
           sparse-checkout-cone-mode: true
           fetch-depth: 1

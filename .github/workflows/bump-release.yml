@@ -1,0 +1,144 @@
+name: Bump Version & Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "SemVer bump type"
+        required: true
+        type: choice
+        default: "patch"
+        options:
+          - patch
+          - minor
+          - major
+      custom_version:
+        description: "Optional explicit version (e.g. 1.5.0 or 2.0.0-beta.1) — overrides bump"
+        required: false
+        type: string
+        default: ""
+      platform:
+        description: "Platform(s) to build and publish"
+        required: true
+        type: choice
+        default: "all"
+        options:
+          - all
+          - linux
+          - windows
+          - macos
+
+concurrency:
+  group: bump-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  bump:
+    name: Bump version & push tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.calc.outputs.version }}
+      tag: ${{ steps.calc.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute next version and update manifests
+        id: calc
+        env:
+          BUMP_TYPE: ${{ inputs.bump }}
+          CUSTOM_VERSION: ${{ inputs.custom_version }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re, subprocess, sys
+
+          pkg_path = pathlib.Path("package.json")
+          cargo_toml_path = pathlib.Path("src-tauri/Cargo.toml")
+          tauri_conf_path = pathlib.Path("src-tauri/tauri.conf.json")
+          cargo_lock_path = pathlib.Path("src-tauri/Cargo.lock")
+
+          pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
+          current = pkg["version"].strip()
+          custom = os.environ.get("CUSTOM_VERSION", "").strip().lstrip("v")
+          bump = os.environ.get("BUMP_TYPE", "patch").strip()
+
+          if custom:
+              if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", custom):
+                  sys.exit(f"Invalid custom_version '{custom}'. Expected SemVer like 1.4.0 or 2.0.0-rc.1.")
+              next_ver = custom
+          else:
+              m = re.match(r"^(\d+)\.(\d+)\.(\d+)", current)
+              if not m:
+                  sys.exit(f"Cannot parse current version '{current}' from package.json")
+              major, minor, patch = map(int, m.groups())
+              if bump == "major":
+                  next_ver = f"{major + 1}.0.0"
+              elif bump == "minor":
+                  next_ver = f"{major}.{minor + 1}.0"
+              else:
+                  next_ver = f"{major}.{minor}.{patch + 1}"
+
+          tag = f"v{next_ver}"
+          existing = subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/tags/{tag}"], capture_output=True)
+          if existing.returncode == 0:
+              sys.exit(f"Tag {tag} already exists!")
+
+          # 1. package.json
+          pkg_txt = pkg_path.read_text(encoding="utf-8")
+          new_pkg, n1 = re.subn(r'("version"\s*:\s*")[^"]+(")', rf'\g<1>{next_ver}\2', pkg_txt, count=1)
+          assert n1 == 1, "Failed to update package.json version"
+          pkg_path.write_text(new_pkg, encoding="utf-8")
+
+          # 2. src-tauri/Cargo.toml (only [package] version)
+          cargo_txt = cargo_toml_path.read_text(encoding="utf-8")
+          new_cargo, n2 = re.subn(r'(?m)^(version\s*=\s*")[^"]+(")', rf'\g<1>{next_ver}\2', cargo_txt, count=1)
+          assert n2 == 1, "Failed to update src-tauri/Cargo.toml version"
+          cargo_toml_path.write_text(new_cargo, encoding="utf-8")
+
+          # 3. src-tauri/tauri.conf.json
+          tauri_txt = tauri_conf_path.read_text(encoding="utf-8")
+          new_tauri, n3 = re.subn(r'("version"\s*:\s*")[^"]+(")', rf'\g<1>{next_ver}\2', tauri_txt, count=1)
+          assert n3 == 1, "Failed to update src-tauri/tauri.conf.json version"
+          tauri_conf_path.write_text(new_tauri, encoding="utf-8")
+
+          # 4. src-tauri/Cargo.lock (only the a8e crate entry)
+          if cargo_lock_path.exists():
+              lock_txt = cargo_lock_path.read_text(encoding="utf-8")
+              new_lock, n4 = re.subn(
+                  r'(name\s*=\s*"a8e"\nversion\s*=\s*")[^"]+(")',
+                  rf'\g<1>{next_ver}\2',
+                  lock_txt,
+                  count=1,
+              )
+              if n4 == 1:
+                  cargo_lock_path.write_text(new_lock, encoding="utf-8")
+
+          print(f"Bumped version: {current} -> {next_ver} ({tag})")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"version={next_ver}\n")
+              fh.write(f"tag={tag}\n")
+          PY
+
+      - name: Commit version bump and push tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json src-tauri/Cargo.toml src-tauri/tauri.conf.json src-tauri/Cargo.lock
+          git commit -m "chore(release): ${{ steps.calc.outputs.tag }}"
+          git tag -a "${{ steps.calc.outputs.tag }}" -m "Release ${{ steps.calc.outputs.tag }}"
+          git push origin "HEAD:${{ github.ref_name }}" "${{ steps.calc.outputs.tag }}"
+          echo "### Bumped & tagged \`${{ steps.calc.outputs.tag }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Build & Publish Release
+    needs: [bump]
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.bump.outputs.tag }}
+      platform: ${{ inputs.platform }}
+    secrets: inherit
