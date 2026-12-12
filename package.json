@@ -1,6 +1,6 @@
 {
   "name": "a8e",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "private": true,
   "type": "module",
   "description": "100% offline, stateless local codebase architecture diagram visualizer (Rust + Tauri v2)",
