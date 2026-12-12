@@ -78,29 +78,50 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 extract_from_sums() {
   local sums_file="$1"
-  SHA_ARM64="$(awk '$2 == "a8e-macos-arm64" {print $1}' "$sums_file")"
-  SHA_LINUX="$(awk '$2 == "a8e-linux-x64" {print $1}' "$sums_file")"
+  [ -n "$SHA_ARM64" ] || SHA_ARM64="$(awk '$2 == "a8e-macos-arm64" {print $1}' "$sums_file")"
+  [ -n "$SHA_LINUX" ] || SHA_LINUX="$(awk '$2 == "a8e-linux-x64" {print $1}' "$sums_file")"
+}
+
+extract_from_release_digests() {
+  local json
+  json="$(gh release view "$TAG" --repo "$REPO" --json assets 2>/dev/null || true)"
+  if [ -z "$json" ]; then
+    return
+  fi
+  if [ -z "$SHA_ARM64" ]; then
+    SHA_ARM64="$(printf '%s' "$json" | jq -r '.assets[] | select(.name == "a8e-macos-arm64") | .digest // empty' | sed 's/^sha256://')"
+  fi
+  if [ -z "$SHA_LINUX" ]; then
+    SHA_LINUX="$(printf '%s' "$json" | jq -r '.assets[] | select(.name == "a8e-linux-x64") | .digest // empty' | sed 's/^sha256://')"
+  fi
 }
 
 if [ -n "$ARTIFACTS_DIR" ]; then
-  if [ -f "$ARTIFACTS_DIR/SHA256SUMS.txt" ]; then
-    extract_from_sums "$ARTIFACTS_DIR/SHA256SUMS.txt"
-  fi
-  if [ -z "$SHA_ARM64" ] && [ -f "$ARTIFACTS_DIR/a8e-macos-arm64" ]; then
+  if [ -f "$ARTIFACTS_DIR/a8e-macos-arm64" ]; then
     SHA_ARM64="$(sha256_file "$ARTIFACTS_DIR/a8e-macos-arm64")"
   fi
-  if [ -z "$SHA_LINUX" ] && [ -f "$ARTIFACTS_DIR/a8e-linux-x64" ]; then
+  if [ -f "$ARTIFACTS_DIR/a8e-linux-x64" ]; then
     SHA_LINUX="$(sha256_file "$ARTIFACTS_DIR/a8e-linux-x64")"
   fi
-else
+  if { [ -z "$SHA_ARM64" ] || [ -z "$SHA_LINUX" ]; } && [ -f "$ARTIFACTS_DIR/SHA256SUMS.txt" ]; then
+    extract_from_sums "$ARTIFACTS_DIR/SHA256SUMS.txt"
+  fi
+fi
+
+# Fill any missing checksum (e.g. local run or single-platform CI rebuild) from GitHub Release metadata
+if [ -z "$SHA_ARM64" ] || [ -z "$SHA_LINUX" ]; then
+  extract_from_release_digests
+fi
+
+if [ -z "$SHA_ARM64" ] || [ -z "$SHA_LINUX" ]; then
   echo "Fetching SHA256SUMS.txt from $REPO release $TAG..."
   if gh release download "$TAG" --repo "$REPO" -p "SHA256SUMS.txt" -D "$TMP_DIR" >/dev/null 2>&1; then
     extract_from_sums "$TMP_DIR/SHA256SUMS.txt"
   else
     echo "SHA256SUMS.txt not found on $TAG; downloading binaries to compute checksums..."
     gh release download "$TAG" --repo "$REPO" -p "a8e-macos-arm64" -p "a8e-linux-x64" -D "$TMP_DIR"
-    SHA_ARM64="$(sha256_file "$TMP_DIR/a8e-macos-arm64")"
-    SHA_LINUX="$(sha256_file "$TMP_DIR/a8e-linux-x64")"
+    [ -n "$SHA_ARM64" ] || SHA_ARM64="$(sha256_file "$TMP_DIR/a8e-macos-arm64")"
+    [ -n "$SHA_LINUX" ] || SHA_LINUX="$(sha256_file "$TMP_DIR/a8e-linux-x64")"
   fi
 fi
 

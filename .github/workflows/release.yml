@@ -31,6 +31,10 @@ on:
         required: false
         type: string
         default: "all"
+    secrets:
+      HOMEBREW_TAP_TOKEN:
+        description: "Token with Contents: Read & Write permission on pedrohenrikle/homebrew-tap"
+        required: false
 
 concurrency:
   group: release-${{ inputs.tag || github.ref }}
@@ -239,13 +243,14 @@ jobs:
           fi
 
       - name: Update Homebrew tap via script
-        if: needs.build-linux.result == 'success' && needs.build-macos.result == 'success'
+        if: needs.build-linux.result == 'success' || needs.build-macos.result == 'success'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
-            echo "HOMEBREW_TAP_TOKEN secret not set; run ./scripts/update-homebrew-tap.sh $RELEASE_TAG locally or configure the secret."
+            echo "::warning::HOMEBREW_TAP_TOKEN secret not set; skipping Homebrew tap update."
             exit 0
           fi
-          bash scripts/update-homebrew-tap.sh "$RELEASE_TAG" artifacts
+          bash scripts/update-homebrew-tap.sh "$RELEASE_TAG" artifacts | tee -a "$GITHUB_STEP_SUMMARY"
