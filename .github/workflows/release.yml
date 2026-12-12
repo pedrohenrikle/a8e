@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and attach binaries to (e.g. v1.2.0)"
+        description: "Release tag to build and attach binaries to (e.g. v1.3.0)"
         required: true
-        default: "v1.2.0"
+        default: "v1.3.0"
       platform:
         description: "Platform(s) to build"
         required: true
@@ -140,11 +140,11 @@ jobs:
           retention-days: 1
 
   build-macos:
-    name: Build macOS (arm64 + x64)
+    name: Build a8e-macos-arm64
     needs: [build-web]
     if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
-    runs-on: macos-15-intel
-    timeout-minutes: 25
+    runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -156,27 +156,25 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: aarch64-apple-darwin
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
 
-      - name: Build both macOS binaries (arm64 + x64)
+      - name: Build Rust Tauri binary (Apple Silicon)
         run: |
-          cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml --target x86_64-apple-darwin
           cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml --target aarch64-apple-darwin
           mkdir -p release-assets
-          cp src-tauri/target/x86_64-apple-darwin/release/a8e release-assets/a8e-macos-x64
           cp src-tauri/target/aarch64-apple-darwin/release/a8e release-assets/a8e-macos-arm64
           ls -lh release-assets/
-          ./release-assets/a8e-macos-x64 --version
-          ./release-assets/a8e-macos-x64 . --mermaid | head -n 5
+          ./release-assets/a8e-macos-arm64 --version
+          ./release-assets/a8e-macos-arm64 . --mermaid | head -n 5
 
       - uses: actions/upload-artifact@v4
         with:
-          name: a8e-macos
-          path: release-assets/a8e-macos-*
+          name: a8e-macos-arm64
+          path: release-assets/a8e-macos-arm64
           retention-days: 1
 
   publish:
@@ -186,6 +184,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Checkout release scripts (sparse)
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          sparse-checkout-cone-mode: true
+          fetch-depth: 1
+
       - name: Download built binaries
         uses: actions/download-artifact@v4
         with:
@@ -213,62 +218,14 @@ jobs:
               --generate-notes
           fi
 
-      - name: Auto-update Homebrew tap (if HOMEBREW_TAP_TOKEN is configured)
+      - name: Update Homebrew tap via script
         if: needs.build-linux.result == 'success' && needs.build-macos.result == 'success'
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
-            echo "HOMEBREW_TAP_TOKEN secret not set; skipping automatic Homebrew tap update."
+            echo "HOMEBREW_TAP_TOKEN secret not set; run ./scripts/update-homebrew-tap.sh $RELEASE_TAG locally or configure the secret."
             exit 0
           fi
-          VERSION="${RELEASE_TAG#v}"
-          SHA_ARM64=$(sha256sum artifacts/a8e-macos-arm64 | awk '{print $1}')
-          SHA_X64=$(sha256sum artifacts/a8e-macos-x64 | awk '{print $1}')
-          SHA_LINUX=$(sha256sum artifacts/a8e-linux-x64 | awk '{print $1}')
-          cat <<EOF > a8e.rb
-          class A8e < Formula
-            desc "100% offline, stateless local codebase architecture diagram visualizer"
-            homepage "https://github.com/pedrohenrikle/a8e"
-            version "${VERSION}"
-            license "MIT"
-
-            on_macos do
-              on_arm do
-                url "https://github.com/pedrohenrikle/a8e/releases/download/${RELEASE_TAG}/a8e-macos-arm64", using: :nounzip
-                sha256 "${SHA_ARM64}"
-              end
-              on_intel do
-                url "https://github.com/pedrohenrikle/a8e/releases/download/${RELEASE_TAG}/a8e-macos-x64", using: :nounzip
-                sha256 "${SHA_X64}"
-              end
-            end
-
-            on_linux do
-              on_intel do
-                url "https://github.com/pedrohenrikle/a8e/releases/download/${RELEASE_TAG}/a8e-linux-x64", using: :nounzip
-                sha256 "${SHA_LINUX}"
-              end
-            end
-
-            def install
-              binary = if OS.mac?
-                Hardware::CPU.arm? ? "a8e-macos-arm64" : "a8e-macos-x64"
-              else
-                "a8e-linux-x64"
-              end
-              bin.install binary => "a8e"
-            end
-
-            test do
-              assert_match "a8e v#{version}", shell_output("#{bin}/a8e --version")
-            end
-          end
-          EOF
-          CURRENT_SHA=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api repos/pedrohenrikle/homebrew-tap/contents/Formula/a8e.rb --jq '.sha')
-          B64=$(base64 -w0 a8e.rb)
-          GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api --method PUT repos/pedrohenrikle/homebrew-tap/contents/Formula/a8e.rb \
-            -f message="chore: update a8e formula to ${RELEASE_TAG}" \
-            -f content="$B64" \
-            -f sha="$CURRENT_SHA"
+          bash scripts/update-homebrew-tap.sh "$RELEASE_TAG" artifacts

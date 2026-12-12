@@ -12,7 +12,8 @@
     "typecheck": "bunx tsc --noEmit",
     "test:ui": "bun test",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
-    "test": "bun run test:ui && bun run test:rust"
+    "test": "bun run test:ui && bun run test:rust",
+    "brew:update": "bash scripts/update-homebrew-tap.sh"
   },
   "dependencies": {
     "dompurify": "^3.5.1",
