@@ -21,25 +21,63 @@ on:
           - windows
           - macos
 
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
 jobs:
-  build-linux:
-    name: Build a8e-linux-x64
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
-    runs-on: ubuntu-22.04
+  build-web:
+    name: Test & Build Frontend (shared)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Linux Tauri dependencies
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - name: Install, test & build frontend once
+        run: |
+          bun install --frozen-lockfile
+          bun run typecheck
+          bun test
+          bun run build:web
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist
+          retention-days: 1
+
+  build-linux:
+    name: Build a8e-linux-x64
+    needs: [build-web]
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download prebuilt frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist
+
+      - name: Install minimal Linux Tauri dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -49,10 +87,8 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
-      - name: Build frontend & Rust Tauri binary
+      - name: Build Rust Tauri binary
         run: |
-          bun install --frozen-lockfile
-          bun run build:web
           cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml --target x86_64-unknown-linux-gnu
           mkdir -p release-assets
           cp src-tauri/target/x86_64-unknown-linux-gnu/release/a8e release-assets/a8e-linux-x64
@@ -63,17 +99,22 @@ jobs:
         with:
           name: a8e-linux-x64
           path: release-assets/a8e-linux-x64
+          retention-days: 1
 
   build-windows:
     name: Build a8e-windows-x64.exe
+    needs: [build-web]
     if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows'
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
-      - uses: oven-sh/setup-bun@v2
+      - name: Download prebuilt frontend dist
+        uses: actions/download-artifact@v4
         with:
-          bun-version: latest
+          name: frontend-dist
+          path: dist
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -83,11 +124,9 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
-      - name: Build frontend & Rust Tauri binary
+      - name: Build Rust Tauri binary
         shell: bash
         run: |
-          bun install --frozen-lockfile
-          bun run build:web
           cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
           mkdir -p release-assets
           cp src-tauri/target/x86_64-pc-windows-msvc/release/a8e.exe release-assets/a8e-windows-x64.exe
@@ -98,17 +137,22 @@ jobs:
         with:
           name: a8e-windows-x64.exe
           path: release-assets/a8e-windows-x64.exe
+          retention-days: 1
 
   build-macos:
     name: Build macOS (arm64 + x64)
+    needs: [build-web]
     if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
     runs-on: macos-15-intel
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
-      - uses: oven-sh/setup-bun@v2
+      - name: Download prebuilt frontend dist
+        uses: actions/download-artifact@v4
         with:
-          bun-version: latest
+          name: frontend-dist
+          path: dist
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -118,10 +162,8 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
-      - name: Build frontend & both macOS binaries (arm64 + x64)
+      - name: Build both macOS binaries (arm64 + x64)
         run: |
-          bun install --frozen-lockfile
-          bun run build:web
           cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml --target x86_64-apple-darwin
           cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml --target aarch64-apple-darwin
           mkdir -p release-assets
@@ -135,20 +177,25 @@ jobs:
         with:
           name: a8e-macos
           path: release-assets/a8e-macos-*
+          retention-days: 1
 
   publish:
     name: Publish GitHub Release
     needs: [build-linux, build-windows, build-macos]
     if: always() && (needs.build-linux.result == 'success' || needs.build-windows.result == 'success' || needs.build-macos.result == 'success')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-
       - name: Download built binaries
         uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        run: |
+          cd artifacts
+          sha256sum a8e-* | tee SHA256SUMS.txt
 
       - name: Upload binaries to GitHub Release
         env:
@@ -156,10 +203,71 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           ls -lh artifacts/
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" artifacts/* --clobber
+          if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" artifacts/* --repo "${{ github.repository }}" --clobber
           else
             gh release create "$RELEASE_TAG" artifacts/* \
+              --repo "${{ github.repository }}" \
               --title "a8e $RELEASE_TAG" \
               --generate-notes
           fi
+
+      - name: Auto-update Homebrew tap (if HOMEBREW_TAP_TOKEN is configured)
+        if: needs.build-linux.result == 'success' && needs.build-macos.result == 'success'
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "HOMEBREW_TAP_TOKEN secret not set; skipping automatic Homebrew tap update."
+            exit 0
+          fi
+          VERSION="${RELEASE_TAG#v}"
+          SHA_ARM64=$(sha256sum artifacts/a8e-macos-arm64 | awk '{print $1}')
+          SHA_X64=$(sha256sum artifacts/a8e-macos-x64 | awk '{print $1}')
+          SHA_LINUX=$(sha256sum artifacts/a8e-linux-x64 | awk '{print $1}')
+          cat <<EOF > a8e.rb
+          class A8e < Formula
+            desc "100% offline, stateless local codebase architecture diagram visualizer"
+            homepage "https://github.com/pedrohenrikle/a8e"
+            version "${VERSION}"
+            license "MIT"
+
+            on_macos do
+              on_arm do
+                url "https://github.com/pedrohenrikle/a8e/releases/download/${RELEASE_TAG}/a8e-macos-arm64", using: :nounzip
+                sha256 "${SHA_ARM64}"
+              end
+              on_intel do
+                url "https://github.com/pedrohenrikle/a8e/releases/download/${RELEASE_TAG}/a8e-macos-x64", using: :nounzip
+                sha256 "${SHA_X64}"
+              end
+            end
+
+            on_linux do
+              on_intel do
+                url "https://github.com/pedrohenrikle/a8e/releases/download/${RELEASE_TAG}/a8e-linux-x64", using: :nounzip
+                sha256 "${SHA_LINUX}"
+              end
+            end
+
+            def install
+              binary = if OS.mac?
+                Hardware::CPU.arm? ? "a8e-macos-arm64" : "a8e-macos-x64"
+              else
+                "a8e-linux-x64"
+              end
+              bin.install binary => "a8e"
+            end
+
+            test do
+              assert_match "a8e v#{version}", shell_output("#{bin}/a8e --version")
+            end
+          end
+          EOF
+          CURRENT_SHA=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api repos/pedrohenrikle/homebrew-tap/contents/Formula/a8e.rb --jq '.sha')
+          B64=$(base64 -w0 a8e.rb)
+          GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api --method PUT repos/pedrohenrikle/homebrew-tap/contents/Formula/a8e.rb \
+            -f message="chore: update a8e formula to ${RELEASE_TAG}" \
+            -f content="$B64" \
+            -f sha="$CURRENT_SHA"
