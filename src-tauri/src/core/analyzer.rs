@@ -7,23 +7,65 @@ use regex::Regex;
 use super::node_roles::{classify_node_role, role_spec, NODE_ROLE_ORDER};
 use super::references::ReferenceResolver;
 use super::scanner::{
-    build_from_uploaded_files, scan_local_directory, LocalRepoData, MAX_LOCAL_FILE_BYTES,
+    build_from_uploaded_files, normalize_rel_path, scan_local_directory, LocalRepoData,
+    MAX_LOCAL_FILE_BYTES,
 };
 use super::types::{
-    normalize_diagram_text, DiagramEdgeStyle, DiagramGraph, DiagramGraphEdge, DiagramGraphGroup,
-    DiagramGraphNode, DiagramNodeShape, DiagramReadout, DiagramResult, GenerateRequestPayload,
-    GenerationStats, PathKind, ReadoutComponent, ReadoutConnection, ReadoutEntryPoint,
-    ReadoutGroup,
+    normalize_diagram_text, DetailLevel, DiagramEdgeStyle, DiagramGraph, DiagramGraphEdge,
+    DiagramGraphGroup, DiagramGraphNode, DiagramNodeShape, DiagramReadout, DiagramResult,
+    FileIndexEntry, GenerateRequestPayload, GenerationStats, PathKind, ReadoutComponent,
+    ReadoutConnection, ReadoutEntryPoint, ReadoutGroup, ScopeOption,
 };
 
-const MAX_SOURCE_FILES: usize = 14;
-const MAX_REFERENCE_FILES: usize = 36;
-const FIRST_ROUND_REFERENCE_FILES: usize = 16;
-const MAX_CORE_MODULES: usize = 18;
-const MAX_STATIC_NODES: usize = 22;
-const MAX_STATIC_GROUPS: usize = 6;
-const MAX_STATIC_EDGES: usize = 42;
+const MAX_DEEP_READ_FILES: usize = 10_000;
+const MAX_FILE_INDEX_ENTRIES: usize = 2_500;
+const MAX_AVAILABLE_SCOPES: usize = 80;
 const MAX_NODE_FILE_HINT_LENGTH: usize = 34;
+
+struct DetailBudget {
+    max_nodes: usize,
+    max_groups: usize,
+    max_edges: usize,
+    max_core_modules: usize,
+    group_penalty: f64,
+}
+
+fn budget_for_detail(level: DetailLevel) -> DetailBudget {
+    match level {
+        DetailLevel::Overview => DetailBudget {
+            max_nodes: 28,
+            max_groups: 8,
+            max_edges: 64,
+            max_core_modules: 20,
+            group_penalty: 3.5,
+        },
+        DetailLevel::Detailed => DetailBudget {
+            max_nodes: 64,
+            max_groups: 14,
+            max_edges: 150,
+            max_core_modules: 40,
+            group_penalty: 2.0,
+        },
+        DetailLevel::Deep => DetailBudget {
+            max_nodes: 150,
+            max_groups: 26,
+            max_edges: 360,
+            max_core_modules: 80,
+            group_penalty: 0.75,
+        },
+    }
+}
+
+struct FileInsight {
+    path: String,
+    refs: Vec<String>,
+    lines: usize,
+    is_barrel: bool,
+    has_tauri_cmd: bool,
+    has_tauri_client: bool,
+    sql_defs: Vec<String>,
+    sql_uses: Vec<String>,
+}
 
 static EXCLUDED_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)(^|/)(?:\.[^/]+|tests?|__tests__|__mocks__|mocks?|testdata|fixtures?|e2e|cypress|examples?(?:_src)?|samples?|demos?|stories|storybook|docs?(?:_src)?|tutorials?(?:_src)?|documentation|bench|benchmarks?|vendor|third_party|node_modules|dist|build|generated|migrations?|alembic|assets|locales?|translations?)(/|$)|(?:\.test(?:-d)?|\.spec|\.generated|\.min|\.stories|\.designer)\.|(?:_pb2(?:_grpc)?\.py|\.pb(?:\.gw)?\.go|\.g\.cs)$|(?:^|/)(?:test\.[^/]+|bench(?:mark|marker)?\.[^/]+|test_[^/]+|[^/]+_test\.[^/]+)$").unwrap()
@@ -31,7 +73,7 @@ static EXCLUDED_RE: Lazy<Regex> = Lazy::new(|| {
 static BARREL_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)(?:^|/)(?:index|mod|__init__)\.[^/]+$").unwrap());
 static SOURCE_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|kts|swift|cs|cpp|cc|c|h|hpp|rb|php|ex|exs|scala|clj|vue|svelte|proto|graphql|tf|tfvars|hcl|sh|bash|zsh|ksh|fish|sql|psql|plsql|ddl|dml|sqf|fsm|ext)$").unwrap()
+    Regex::new(r"(?i)\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|kts|swift|cs|cpp|cc|c|h|hpp|rb|php|ex|exs|scala|clj|vue|svelte|proto|graphql|tf|tfvars|hcl|sh|bash|zsh|ksh|fish|sql|psql|plsql|ddl|dml|sqf|fsm|ext|lua|zig|dart|groovy|nix|prisma|sol)$").unwrap()
 });
 static MANIFEST_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)(?:^|/)(?:package\.json|Cargo\.toml|go\.mod|pyproject\.toml|requirements\.txt|build\.gradle(?:\.kts)?|mix\.exs|composer\.json|Gemfile|CMakeLists\.txt|hemtt\.toml|addon\.toml)$").unwrap()
@@ -111,7 +153,8 @@ pub fn is_architecture_source(path: &str) -> bool {
 fn score_path(path: &str) -> f64 {
     let name = path.rsplit('/').next().unwrap_or(path);
     let depth = path.split('/').count() as f64;
-    let mut value = 20.0 - depth;
+    // Do not penalize deeply nested modules; only a tiny tie-breaker so deep files rank on merit
+    let mut value = 20.0 - (depth * 0.25).min(2.0);
     if MANIFEST_RE.is_match(path) {
         value += if path.contains('/') { 5.0 } else { 45.0 };
     }
@@ -448,7 +491,7 @@ static GENERIC_STEM_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)^(?:route|page|index|mod|main|app|server|__init__|lib|types|schema|config|utils|helpers)$").unwrap()
 });
 
-fn label_for_path(file_path: &str, text: Option<&str>) -> String {
+fn label_for_path(file_path: &str, insight: Option<&FileInsight>) -> String {
     let parts: Vec<&str> = file_path.split('/').collect();
     let file_name = *parts.last().unwrap_or(&file_path);
     let stem = match file_name.rfind('.') {
@@ -471,7 +514,8 @@ fn label_for_path(file_path: &str, text: Option<&str>) -> String {
     };
 
     let lower_stem = stem.to_lowercase();
-    let content = text.unwrap_or("");
+    let has_tauri_cmd = insight.map_or(false, |i| i.has_tauri_cmd);
+    let has_tauri_client = insight.map_or(false, |i| i.has_tauri_client);
 
     // Clean, expressive titles for common architectural entry/bridge files
     if lower_stem == "app" && matches!(ext.as_str(), "tsx" | "jsx" | "vue" | "svelte") {
@@ -481,14 +525,12 @@ fn label_for_path(file_path: &str, text: Option<&str>) -> String {
         return "CLI Entry".to_string();
     }
     if lower_stem == "lib" && ext == "rs" {
-        if content.contains("#[tauri::command]") {
+        if has_tauri_cmd {
             return "Tauri Commands".to_string();
         }
         return "Library Core".to_string();
     }
-    if matches!(lower_stem.as_str(), "backend" | "ipc" | "bridge")
-        && (content.contains("__TAURI_INTERNALS__") || content.contains("@tauri-apps"))
-    {
+    if matches!(lower_stem.as_str(), "backend" | "ipc" | "bridge") && has_tauri_client {
         return "Backend IPC".to_string();
     }
     // SQF / Arma 3 readable labels
@@ -575,9 +617,33 @@ static CORE_LAYER_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)(?:^|/)(?:core|engine|analyzer|compiler|runtime|domain|kernel)(/|$)").unwrap()
 });
 
-fn infer_group_key(file_path: &str, text: Option<&str>) -> String {
+fn is_inside_scope(file_path: &str, focus: &str) -> bool {
+    file_path == focus
+        || file_path
+            .strip_prefix(focus)
+            .map_or(false, |rest| rest.starts_with('/'))
+}
+
+fn infer_group_key(
+    file_path: &str,
+    has_tauri_client: bool,
+    focus_path: Option<&str>,
+) -> String {
+    if let Some(focus) = focus_path {
+        if is_inside_scope(file_path, focus) {
+            let rel = file_path
+                .strip_prefix(focus)
+                .and_then(|r| r.strip_prefix('/'))
+                .unwrap_or("");
+            if let Some((sub, _)) = rel.split_once('/') {
+                return format!("focus_sub_{}", sub.to_lowercase());
+            }
+            return "focus_root".to_string();
+        }
+        return "external_boundary".to_string();
+    }
+
     let lower = file_path.to_lowercase();
-    let content = text.unwrap_or("");
     let parts: Vec<&str> = file_path.split('/').collect();
 
     // Arma 3 / SQF modular addons: addons/<component>/...
@@ -660,9 +726,7 @@ fn infer_group_key(file_path: &str, text: Option<&str>) -> String {
         return format!("rust_{}", seg);
     }
 
-    if IPC_BRIDGE_RE.is_match(&lower)
-        && (content.contains("__TAURI_INTERNALS__") || content.contains("@tauri-apps"))
-    {
+    if IPC_BRIDGE_RE.is_match(&lower) && has_tauri_client {
         return "runtime_bridge".to_string();
     }
 
@@ -701,7 +765,23 @@ fn infer_group_key(file_path: &str, text: Option<&str>) -> String {
     parts[start].to_string()
 }
 
-fn label_for_group_key(key: &str) -> String {
+fn label_for_group_key(key: &str, focus_path: Option<&str>) -> String {
+    if key == "external_boundary" {
+        return "External Connections".to_string();
+    }
+    if key == "focus_root" {
+        if let Some(fp) = focus_path {
+            let tail = fp.rsplit('/').next().unwrap_or(fp);
+            return format!("{} Core", humanize_segment(tail))
+                .chars()
+                .take(48)
+                .collect();
+        }
+        return "Focused Core".to_string();
+    }
+    if let Some(sub) = key.strip_prefix("focus_sub_") {
+        return humanize_segment(sub).chars().take(48).collect();
+    }
     if let Some(comp) = key.strip_prefix("addon_") {
         return format!("Addon · {}", humanize_segment(comp))
             .chars()
@@ -945,7 +1025,7 @@ fn infer_edge_label(from_path: &str, to_path: &str) -> &'static str {
     }
 }
 
-fn detect_stack(repo: &LocalRepoData, texts: &HashMap<String, String>) -> Vec<String> {
+fn detect_stack(repo: &LocalRepoData, pkg_json_txt: Option<&str>) -> Vec<String> {
     let mut tags = Vec::new();
     let mut seen = HashSet::new();
     let mut add = |t: &str| {
@@ -1016,7 +1096,7 @@ fn detect_stack(repo: &LocalRepoData, texts: &HashMap<String, String>) -> Vec<St
         add("Shell");
     }
 
-    if let Some(pkg_txt) = texts.get("package.json") {
+    if let Some(pkg_txt) = pkg_json_txt {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(pkg_txt) {
             let has_dep = |name: &str| {
                 val.get("dependencies").and_then(|d| d.get(name)).is_some()
@@ -1526,8 +1606,115 @@ fn build_markdown(project_name: &str, mermaid: &str, readout: &DiagramReadout) -
     format!("{}\n", lines.join("\n").trim_end())
 }
 
+fn is_sql_path(path: &str) -> bool {
+    let low = path.to_lowercase();
+    low.ends_with(".sql")
+        || low.ends_with(".psql")
+        || low.ends_with(".plsql")
+        || low.ends_with(".ddl")
+        || low.ends_with(".dml")
+}
+
+fn analyze_single_file(
+    repo: &LocalRepoData,
+    resolver: &ReferenceResolver,
+    path: &str,
+) -> Option<FileInsight> {
+    let txt = repo.read_file(path)?;
+    let refs = resolver.resolve(path, &txt);
+    let lines = txt.lines().count();
+    let is_barrel = BARREL_RE.is_match(path) && is_reexport_barrel(&txt);
+    let has_tauri_cmd = path.ends_with(".rs") && TAURI_CMD_ATTR_RE.is_match(&txt);
+    let has_tauri_client = !path.ends_with(".rs")
+        && (txt.contains("__TAURI_INTERNALS__") || txt.contains("@tauri-apps"));
+
+    let mut sql_defs = Vec::new();
+    let mut sql_uses = Vec::new();
+    if is_sql_path(path) {
+        let mut seen_defs = HashSet::new();
+        for caps in SQL_CREATE_OBJ_RE.captures_iter(&txt) {
+            let name = caps[1].to_lowercase();
+            if seen_defs.insert(name.clone()) {
+                sql_defs.push(name);
+            }
+        }
+        let mut seen_uses = HashSet::new();
+        for caps in SQL_USE_OBJ_RE.captures_iter(&txt) {
+            let name = caps[1].to_lowercase();
+            if seen_uses.insert(name.clone()) {
+                sql_uses.push(name);
+            }
+        }
+    }
+
+    Some(FileInsight {
+        path: path.to_string(),
+        refs,
+        lines,
+        is_barrel,
+        has_tauri_cmd,
+        has_tauri_client,
+        sql_defs,
+        sql_uses,
+    })
+}
+
+fn build_available_scopes(source_paths: &[String]) -> Vec<ScopeOption> {
+    let total = source_paths.len();
+    if total < 4 {
+        return vec![];
+    }
+    let mut dir_counts: HashMap<String, usize> = HashMap::new();
+    for p in source_paths {
+        let parts: Vec<&str> = p.split('/').collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        // Track depth 1 and depth 2 directories (plus depth 3 for nested mono-containers like src/client/carved or addons/medical/functions)
+        let max_depth = (parts.len() - 1).min(3);
+        for d in 1..=max_depth {
+            let dir = parts[..d].join("/");
+            *dir_counts.entry(dir).or_insert(0) += 1;
+        }
+    }
+
+    let mut scopes: Vec<ScopeOption> = dir_counts
+        .into_iter()
+        .filter(|(dir, count)| {
+            *count >= 2 && !(*count == total && !dir.contains('/'))
+        })
+        .map(|(path, file_count)| {
+            let label = path
+                .split('/')
+                .map(humanize_segment)
+                .collect::<Vec<_>>()
+                .join(" / ");
+            ScopeOption {
+                path,
+                label,
+                file_count,
+            }
+        })
+        .collect();
+
+    scopes.sort_by(|a, b| {
+        b.file_count
+            .cmp(&a.file_count)
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    scopes.truncate(MAX_AVAILABLE_SCOPES);
+    scopes
+}
+
 pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<DiagramResult, String> {
     let started = Instant::now();
+    let detail_level = payload.detail_level.unwrap_or_default();
+    let budget = budget_for_detail(detail_level);
+    let focus_path: Option<String> = payload
+        .focus_path
+        .as_deref()
+        .map(normalize_rel_path)
+        .filter(|s| !s.is_empty());
 
     let repo = if let Some(ref files) = payload.files {
         if !files.is_empty() {
@@ -1549,100 +1736,113 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
         return Err("Provide either rootPath or uploaded files.".to_string());
     };
 
-    let read_budget = MAX_SOURCE_FILES + MAX_REFERENCE_FILES;
-    let (ranked, discovered) = rank_source_paths(&repo, read_budget + 24);
+    // Deep discovery: collect ALL architecture source files across the entire repository
+    let (all_ranked, discovered) = rank_source_paths(&repo, MAX_DEEP_READ_FILES);
     let resolver = ReferenceResolver::new(&repo.path_types);
+    let pkg_json_txt = repo.read_file("package.json");
 
-    let mut texts: HashMap<String, String> = HashMap::new();
-    let mut references: HashMap<String, Vec<String>> = HashMap::new();
+    // Deep file-by-file analysis across all discovered source files (parallelized for large repos)
+    let analyzed_insights: Vec<FileInsight> = if all_ranked.len() > 64 {
+        let worker_count = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(2, 8);
+        let chunk_size = all_ranked.len().div_ceil(worker_count);
+        let mut results: Vec<Vec<FileInsight>> = vec![];
+        std::thread::scope(|s| {
+            let handles: Vec<_> = all_ranked
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    let repo_ref = &repo;
+                    let resolver_ref = &resolver;
+                    s.spawn(move || {
+                        chunk
+                            .iter()
+                            .filter_map(|p| analyze_single_file(repo_ref, resolver_ref, p))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            for handle in handles {
+                if let Ok(part) = handle.join() {
+                    results.push(part);
+                }
+            }
+        });
+        results.into_iter().flatten().collect()
+    } else {
+        all_ranked
+            .iter()
+            .filter_map(|p| analyze_single_file(&repo, &resolver, p))
+            .collect()
+    };
 
-    // Round 1
-    let first_len = ranked.len().min(MAX_SOURCE_FILES + FIRST_ROUND_REFERENCE_FILES);
-    let first_round: Vec<String> = ranked[..first_len].to_vec();
-    for p in &first_round {
-        if let Some(txt) = repo.read_file(p) {
-            let refs = resolver.resolve(p, &txt);
-            references.insert(p.clone(), refs);
-            texts.insert(p.clone(), txt);
+    let mut insights: HashMap<String, FileInsight> =
+        HashMap::with_capacity(analyzed_insights.len());
+    let mut read_paths: Vec<String> = Vec::with_capacity(analyzed_insights.len());
+    for insight in analyzed_insights {
+        read_paths.push(insight.path.clone());
+        insights.insert(insight.path.clone(), insight);
+    }
+
+    // Build complete whole-repo reference graph (including whole-repo cross-file SQL object lineage)
+    let mut sql_global_defs: HashMap<String, String> = HashMap::new();
+    for p in &read_paths {
+        if let Some(ins) = insights.get(p) {
+            for def in &ins.sql_defs {
+                sql_global_defs.entry(def.clone()).or_insert_with(|| p.clone());
+            }
         }
     }
 
-    // Round 2: follow most depended-on unread files
-    let position: HashMap<&str, usize> = ranked
+    let mut references: HashMap<String, Vec<String>> = HashMap::with_capacity(read_paths.len());
+    for p in &read_paths {
+        let mut combined = insights
+            .get(p)
+            .map(|i| i.refs.clone())
+            .unwrap_or_default();
+        if !sql_global_defs.is_empty() {
+            if let Some(ins) = insights.get(p) {
+                if !ins.sql_uses.is_empty() {
+                    let mut existing: HashSet<String> = combined.iter().cloned().collect();
+                    for used in &ins.sql_uses {
+                        if let Some(def_path) = sql_global_defs.get(used) {
+                            if def_path != p && existing.insert(def_path.clone()) {
+                                combined.push(def_path.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        references.insert(p.clone(), combined);
+    }
+
+    let read_set: HashSet<&str> = read_paths.iter().map(String::as_str).collect();
+    let position: HashMap<&str, usize> = all_ranked
         .iter()
         .enumerate()
         .map(|(i, p)| (p.as_str(), i))
         .collect();
-    let mut depended_on: HashMap<String, usize> = HashMap::new();
-    for refs in references.values() {
-        for target in refs {
-            if !texts.contains_key(target)
-                && repo.path_types.get(target) == Some(&PathKind::Blob)
-                && is_architecture_source(target)
-            {
-                *depended_on.entry(target.clone()).or_insert(0) += 1;
-            }
-        }
-    }
-    let mut followed: Vec<(String, usize)> = depended_on.into_iter().collect();
-    followed.sort_by(|(a, ac), (b, bc)| {
-        bc.cmp(ac)
-            .then_with(|| {
-                position
-                    .get(a.as_str())
-                    .copied()
-                    .unwrap_or(usize::MAX)
-                    .cmp(&position.get(b.as_str()).copied().unwrap_or(usize::MAX))
-            })
-            .then_with(|| a.cmp(b))
-    });
-
-    let mut second_round = Vec::new();
-    let mut second_seen: HashSet<String> = first_round.iter().cloned().collect();
-    let remaining_budget = read_budget.saturating_sub(first_round.len());
-    for (p, _) in followed {
-        if second_round.len() >= remaining_budget {
-            break;
-        }
-        if second_seen.insert(p.clone()) {
-            second_round.push(p);
-        }
-    }
-    for p in ranked.iter().skip(first_len) {
-        if second_round.len() >= remaining_budget {
-            break;
-        }
-        if second_seen.insert(p.clone()) {
-            second_round.push(p.clone());
-        }
-    }
-
-    for p in &second_round {
-        if let Some(txt) = repo.read_file(p) {
-            let refs = resolver.resolve(p, &txt);
-            references.insert(p.clone(), refs);
-            texts.insert(p.clone(), txt);
-        }
-    }
-
-    let read_paths: Vec<String> = first_round
-        .into_iter()
-        .chain(second_round)
-        .filter(|p| texts.contains_key(p))
-        .collect();
-    let read_set: HashSet<&str> = read_paths.iter().map(String::as_str).collect();
 
     let mut in_degree: HashMap<String, usize> = HashMap::new();
     let mut out_degree: HashMap<String, usize> = HashMap::new();
     let mut used_by: HashMap<&str, usize> = HashMap::new();
     let mut used_unread: HashMap<&str, usize> = HashMap::new();
+    let mut reverse_refs: HashMap<String, Vec<String>> = HashMap::new();
+    let mut total_edges_traced = 0usize;
 
     for p in &read_paths {
         let refs = references.get(p).map(Vec::as_slice).unwrap_or(&[]);
         out_degree.insert(p.clone(), refs.len());
         for target in refs {
-            *in_degree.entry(target.clone()).or_insert(0) += 1;
             if target != p {
+                total_edges_traced += 1;
+                *in_degree.entry(target.clone()).or_insert(0) += 1;
+                reverse_refs
+                    .entry(target.clone())
+                    .or_default()
+                    .push(p.clone());
                 if read_set.contains(target.as_str()) {
                     *used_by.entry(target.as_str()).or_insert(0) += 1;
                 } else if repo.path_types.get(target) == Some(&PathKind::Blob)
@@ -1655,31 +1855,12 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
     }
 
     let degree = |p: &str| -> usize {
-        (*used_by.get(p).unwrap_or(&0)).min(8) * 4
-            + references.get(p).map_or(0, Vec::len).min(8)
+        (*used_by.get(p).unwrap_or(&0)).min(16) * 4
+            + references.get(p).map_or(0, Vec::len).min(16)
     };
     let connected = read_paths.iter().any(|p| degree(p) > 0);
 
-    // Top excerpt paths
-    let mut top_paths = read_paths.clone();
-    top_paths.sort_by(|a, b| {
-        let prio = |p: &str| -> f64 {
-            let pos = *position.get(p).unwrap_or(&ranked.len()) as f64;
-            let deg = degree(p) as f64;
-            let pen = if connected && deg == 0.0 && !is_manifest_path(p) {
-                15.0
-            } else {
-                0.0
-            };
-            -0.4 * pos + deg - pen
-        };
-        prio(b)
-            .partial_cmp(&prio(a))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    top_paths.truncate(MAX_SOURCE_FILES);
-
-    // Core modules
+    // Core modules across the entire repository
     let mut core_candidates: Vec<(String, f64)> = read_paths
         .iter()
         .map(String::as_str)
@@ -1687,7 +1868,7 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
         .filter(|p| {
             !is_manifest_path(p)
                 && !SUPPORTING_RE.is_match(p)
-                && !texts.get(*p).map_or(false, |t| is_reexport_barrel(t))
+                && !insights.get(*p).map_or(false, |i| i.is_barrel)
                 && !(connected && read_set.contains(*p) && degree(p) == 0)
         })
         .map(|p| {
@@ -1696,11 +1877,14 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
             } else {
                 *used_unread.get(p).unwrap_or(&0)
             };
+            let out_c = references.get(p).map_or(0, Vec::len);
             let sz = repo.file_sizes.get(p).copied().unwrap_or(0) as f64;
-            let s = 3.0 * (used.min(4) as f64) + (1.0 + sz / 1000.0).log2().min(6.0);
+            let s = 3.0 * (used.min(10) as f64)
+                + 1.0 * (out_c.min(8) as f64)
+                + (1.0 + sz / 1000.0).log2().min(6.0);
             (p.to_string(), s)
         })
-        .filter(|(_, s)| *s >= 3.0)
+        .filter(|(_, s)| *s >= 2.5)
         .collect();
     core_candidates.sort_by(|(a, sa), (b, sb)| {
         sb.partial_cmp(sa)
@@ -1709,14 +1893,13 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
     });
     let mut core_modules: Vec<String> = core_candidates
         .into_iter()
-        .take(MAX_CORE_MODULES)
+        .take(budget.max_core_modules)
         .map(|(p, _)| p)
         .collect();
     core_modules.sort();
 
-    // Synthesize static architecture graph
+    // Synthesize deep static architecture graph
     let core_set: HashSet<&str> = core_modules.iter().map(String::as_str).collect();
-    let top_set: HashSet<&str> = top_paths.iter().map(String::as_str).collect();
     let mut cand_scores: HashMap<String, f64> = HashMap::new();
 
     let has_app_shell = repo
@@ -1732,7 +1915,7 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
         if BUILD_CONFIG_RE.is_match(p) || STYLE_ONLY_RE.is_match(p) {
             return;
         }
-        if BARREL_RE.is_match(p) && texts.get(p).map_or(false, |t| is_reexport_barrel(t)) {
+        if insights.get(p).map_or(false, |i| i.is_barrel) {
             return;
         }
         // Skip tiny mount wrappers (e.g. 10-line main.tsx) when App.tsx is present
@@ -1746,23 +1929,24 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
         let in_d = *in_degree.get(p).unwrap_or(&0) as f64;
         let out_d = *out_degree.get(p).unwrap_or(&0) as f64;
         let sz = repo.file_sizes.get(p).copied().unwrap_or(0) as f64;
-        let mut s = in_d * 5.0 + out_d * 3.0 + (1.0 + sz / 1000.0).log2().min(5.0);
+        let mut s = in_d.min(24.0) * 5.0
+            + out_d.min(20.0) * 3.0
+            + (1.0 + sz / 1000.0).log2().min(6.0);
         if core_set.contains(p) {
-            s += 16.0;
-        }
-        if top_set.contains(p) {
-            s += 8.0;
+            s += 14.0;
         }
         if SCORE_MAIN_RE.is_match(p.rsplit('/').next().unwrap_or(p)) {
             s += 10.0;
+        }
+        if let Some(&pos) = position.get(p) {
+            if pos < 16 {
+                s += 3.0;
+            }
         }
         cand_scores.insert(p.to_string(), s);
     };
 
     for p in &core_modules {
-        consider(p);
-    }
-    for p in &top_paths {
         consider(p);
     }
     for p in &read_paths {
@@ -1786,17 +1970,177 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
         }
     }
 
-    let mut chosen_scored: Vec<(String, f64)> = cand_scores.into_iter().collect();
-    chosen_scored.sort_by(|(a, sa), (b, sb)| {
-        sb.partial_cmp(sa)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.cmp(b))
-    });
-    let chosen_paths: Vec<String> = chosen_scored
-        .into_iter()
-        .take(MAX_STATIC_NODES)
-        .map(|(p, _)| p)
+    // Choose nodes according to focus_path + detail_level with balanced subsystem coverage
+    let chosen_paths: Vec<String> = if let Some(ref focus) = focus_path {
+        let mut inside: Vec<(String, f64)> = cand_scores
+            .iter()
+            .filter(|(p, _)| is_inside_scope(p, focus))
+            .map(|(p, s)| (p.clone(), *s))
+            .collect();
+        inside.sort_by(|(a, sa), (b, sb)| {
+            sb.partial_cmp(sa)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.cmp(b))
+        });
+
+        let inside_set: HashSet<&str> = inside.iter().map(|(p, _)| p.as_str()).collect();
+        // Direct external callers & callees touching the focused subtree
+        let mut boundary_score: HashMap<String, f64> = HashMap::new();
+        for (p, _) in &inside {
+            if let Some(refs) = references.get(p) {
+                for target in refs {
+                    if !inside_set.contains(target.as_str()) && cand_scores.contains_key(target) {
+                        *boundary_score.entry(target.clone()).or_insert(0.0) += 4.0;
+                    }
+                }
+            }
+            if let Some(callers) = reverse_refs.get(p) {
+                for caller in callers {
+                    if !inside_set.contains(caller.as_str()) && cand_scores.contains_key(caller) {
+                        *boundary_score.entry(caller.clone()).or_insert(0.0) += 5.0;
+                    }
+                }
+            }
+        }
+        let mut boundary: Vec<(String, f64)> = boundary_score
+            .into_iter()
+            .map(|(p, bs)| (p.clone(), bs + cand_scores.get(&p).copied().unwrap_or(0.0) * 0.25))
+            .collect();
+        boundary.sort_by(|(a, sa), (b, sb)| {
+            sb.partial_cmp(sa)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.cmp(b))
+        });
+
+        let max_boundary = if inside.len() + boundary.len() <= budget.max_nodes {
+            boundary.len()
+        } else {
+            boundary.len().min((budget.max_nodes / 5).min(12))
+        };
+        let inside_limit = budget.max_nodes.saturating_sub(max_boundary);
+
+        let mut picked: Vec<String> = inside
+            .into_iter()
+            .take(inside_limit)
+            .map(|(p, _)| p)
+            .collect();
+        for (p, _) in boundary.into_iter().take(max_boundary) {
+            if picked.len() >= budget.max_nodes {
+                break;
+            }
+            picked.push(p);
+        }
+        picked
+    } else if cand_scores.len() <= budget.max_nodes {
+        // Entire repository fits in the detail budget — include EVERY eligible file!
+        let mut all_cands: Vec<(String, f64)> = cand_scores.into_iter().collect();
+        all_cands.sort_by(|(a, sa), (b, sb)| {
+            sb.partial_cmp(sa)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.cmp(b))
+        });
+        all_cands.into_iter().map(|(p, _)| p).collect()
+    } else {
+        // Diversity-aware selection across whole-repo dependency graph so deep subsystems all surface
+        struct ScoredNode {
+            path: String,
+            group: String,
+            dir: String,
+            base: f64,
+        }
+        let mut pool: Vec<ScoredNode> = cand_scores
+            .into_iter()
+            .map(|(path, base)| {
+                let has_tc = insights.get(&path).map_or(false, |i| i.has_tauri_client);
+                let group = infer_group_key(&path, has_tc, None);
+                let dir = match path.rfind('/') {
+                    Some(idx) => path[..idx].to_string(),
+                    None => String::new(),
+                };
+                ScoredNode {
+                    path,
+                    group,
+                    dir,
+                    base,
+                }
+            })
+            .collect();
+        pool.sort_by(|a, b| a.path.cmp(&b.path));
+
+        let mut taken = vec![false; pool.len()];
+        let mut group_counts: HashMap<String, usize> = HashMap::new();
+        let mut dir_counts: HashMap<String, usize> = HashMap::new();
+        let mut picked = Vec::with_capacity(budget.max_nodes);
+
+        while picked.len() < budget.max_nodes {
+            let mut best: Option<(usize, f64)> = None;
+            for (idx, item) in pool.iter().enumerate() {
+                if taken[idx] {
+                    continue;
+                }
+                let gc = *group_counts.get(&item.group).unwrap_or(&0) as f64;
+                let dc = *dir_counts.get(&item.dir).unwrap_or(&0) as f64;
+                let eff = item.base - gc * budget.group_penalty - dc * (budget.group_penalty * 0.6);
+                let better = match best {
+                    None => true,
+                    Some((b_idx, b_eff)) => {
+                        if (eff - b_eff).abs() > 1e-9 {
+                            eff > b_eff
+                        } else {
+                            item.path < pool[b_idx].path
+                        }
+                    }
+                };
+                if better {
+                    best = Some((idx, eff));
+                }
+            }
+            let Some((best_idx, _)) = best else { break };
+            taken[best_idx] = true;
+            *group_counts.entry(pool[best_idx].group.clone()).or_insert(0) += 1;
+            *dir_counts.entry(pool[best_idx].dir.clone()).or_insert(0) += 1;
+            picked.push(pool[best_idx].path.clone());
+        }
+        picked
+    };
+
+    let chosen_set: HashSet<&str> = chosen_paths.iter().map(String::as_str).collect();
+    let available_scopes = build_available_scopes(&read_paths);
+
+    // Build complete file-by-file dependency index for the explorer & audit panel
+    let mut file_index: Vec<FileIndexEntry> = read_paths
+        .iter()
+        .map(|p| {
+            let ins = insights.get(p);
+            let has_tc = ins.map_or(false, |i| i.has_tauri_client);
+            let gkey = infer_group_key(p, has_tc, focus_path.as_deref());
+            let group = label_for_group_key(&gkey, focus_path.as_deref());
+            let label = label_for_path(p, ins);
+            let shape = infer_shape(p);
+            let role = role_spec(classify_node_role(&label, "component", Some(p), Some(shape)))
+                .label
+                .to_string();
+            FileIndexEntry {
+                path: p.clone(),
+                label,
+                group,
+                role,
+                in_degree: *in_degree.get(p).unwrap_or(&0),
+                out_degree: *out_degree.get(p).unwrap_or(&0),
+                lines: ins.map_or(0, |i| i.lines),
+                size: repo.file_sizes.get(p).copied().unwrap_or(0),
+                in_diagram: chosen_set.contains(p.as_str()),
+            }
+        })
         .collect();
+    file_index.sort_by(|a, b| {
+        b.in_diagram
+            .cmp(&a.in_diagram)
+            .then_with(|| (b.in_degree + b.out_degree).cmp(&(a.in_degree + a.out_degree)))
+            .then_with(|| b.in_degree.cmp(&a.in_degree))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    file_index.truncate(MAX_FILE_INDEX_ENTRIES);
 
     let (explanation, graph) = if chosen_paths.is_empty() {
         (
@@ -1822,8 +2166,9 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
         // Groups
         let mut raw_buckets: HashMap<String, Vec<String>> = HashMap::new();
         for p in &chosen_paths {
+            let has_tc = insights.get(p).map_or(false, |i| i.has_tauri_client);
             raw_buckets
-                .entry(infer_group_key(p, texts.get(p).map(String::as_str)))
+                .entry(infer_group_key(p, has_tc, focus_path.as_deref()))
                 .or_default()
                 .push(p.clone());
         }
@@ -1835,12 +2180,14 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
         // Order architectural layers cleanly top-to-bottom: UI -> Bridge/API -> Core -> Storage -> Shared
         let layer_rank = |k: &str| -> usize {
             match k {
+                "focus_root" => 0,
                 "interactive_ui" => 0,
                 "runtime_bridge" | "api_server" => 1,
                 "workers_pipeline" => 2,
                 "rust_core" | "core_engine" => 3,
                 "storage_state" => 4,
                 "shared_contracts" => 5,
+                "external_boundary" => 9,
                 _ => 6,
             }
         };
@@ -1850,7 +2197,7 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
                 .then_with(|| bc.cmp(ac))
                 .then_with(|| a.cmp(b))
         });
-        group_entries.truncate(MAX_STATIC_GROUPS);
+        group_entries.truncate(budget.max_groups);
 
         let mut used_group_ids = HashSet::new();
         let mut group_key_to_id = HashMap::new();
@@ -1861,7 +2208,7 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
                 group_key_to_id.insert(key.clone(), id.clone());
                 DiagramGraphGroup {
                     id,
-                    label: label_for_group_key(&key),
+                    label: label_for_group_key(&key, focus_path.as_deref()),
                     description: Some(format!(
                         "Subsystem grouping files under {}.",
                         if key == "root" {
@@ -1893,11 +2240,12 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
                 let id = to_valid_id(stem_no_ext, &mut used_node_ids, "mod");
                 path_to_node_id.insert(p.clone(), id.clone());
 
-                let txt = texts.get(p).map(String::as_str);
-                let gkey = infer_group_key(p, txt);
+                let ins = insights.get(p);
+                let has_tc = ins.map_or(false, |i| i.has_tauri_client);
+                let gkey = infer_group_key(p, has_tc, focus_path.as_deref());
                 let group_id = group_key_to_id.get(&gkey).cloned();
                 let shape = infer_shape(p);
-                let label = label_for_path(p, txt);
+                let label = label_for_path(p, ins);
                 let role = classify_node_role(&label, "component", Some(p), Some(shape));
 
                 DiagramGraphNode {
@@ -1912,12 +2260,12 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
             })
             .collect();
 
-        // Edges
+        // Edges (Pass 1: direct verified edges; Pass 2: 1-hop barrel/transitive dashed edges)
         let mut edge_keys = HashSet::new();
         let mut edges = Vec::new();
         let mut add_edge_with_label =
             |from_id: &str, to_id: &str, label: &str, ev_p: Option<&str>, dashed: bool| {
-                if edges.len() >= MAX_STATIC_EDGES {
+                if edges.len() >= budget.max_edges {
                     return;
                 }
                 if from_id == to_id {
@@ -1941,6 +2289,24 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
                 });
             };
 
+        // Static Tauri IPC bridge detection (connects frontend invoke() wrapper to #[tauri::command] host)
+        let tauri_host = chosen_paths.iter().find(|p| {
+            p.ends_with(".rs") && insights.get(*p).map_or(false, |i| i.has_tauri_cmd)
+        });
+        if let Some(host_p) = tauri_host {
+            for client_p in &chosen_paths {
+                if !client_p.ends_with(".rs")
+                    && insights.get(client_p).map_or(false, |i| i.has_tauri_client)
+                {
+                    if let (Some(fid), Some(tid)) =
+                        (path_to_node_id.get(client_p), path_to_node_id.get(host_p))
+                    {
+                        add_edge_with_label(fid, tid, "invokes IPC", Some(client_p), false);
+                    }
+                }
+            }
+        }
+
         let mut add_edge = |from_p: &str, to_p: &str, ev_p: &str, dashed: bool| {
             let Some(from_id) = path_to_node_id.get(from_p).cloned() else {
                 return;
@@ -1955,6 +2321,7 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
             add_edge_with_label(&from_id, &to_id, label, Some(ev_p), effective_dashed);
         };
 
+        // Pass 1: direct references & directory targets
         for from_p in &chosen_paths {
             let direct_refs = references.get(from_p).map(Vec::as_slice).unwrap_or(&[]);
             for target in direct_refs {
@@ -1967,6 +2334,15 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
                     if let Some(matched) = chosen_paths.iter().find(|p| p.starts_with(&prefix)) {
                         add_edge(from_p, matched, from_p, false);
                     }
+                }
+            }
+        }
+
+        // Pass 2: 1-hop transitive edges bridged through barrels or intermediate files
+        for from_p in &chosen_paths {
+            let direct_refs = references.get(from_p).map(Vec::as_slice).unwrap_or(&[]);
+            for target in direct_refs {
+                if path_to_node_id.contains_key(target) {
                     continue;
                 }
                 if let Some(trans) = references.get(target) {
@@ -1979,66 +2355,8 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
             }
         }
 
-        // Static Tauri IPC bridge detection (connects frontend invoke() wrapper to #[tauri::command] host)
-        let tauri_host = chosen_paths.iter().find(|p| {
-            p.ends_with(".rs")
-                && texts
-                    .get(*p)
-                    .map_or(false, |t| TAURI_CMD_ATTR_RE.is_match(t))
-        });
-        if let Some(host_p) = tauri_host {
-            for client_p in &chosen_paths {
-                if !client_p.ends_with(".rs")
-                    && texts.get(client_p).map_or(false, |t| {
-                        t.contains("__TAURI_INTERNALS__") || t.contains("@tauri-apps/api")
-                    })
-                {
-                    if let (Some(fid), Some(tid)) =
-                        (path_to_node_id.get(client_p), path_to_node_id.get(host_p))
-                    {
-                        add_edge_with_label(fid, tid, "invokes IPC", Some(client_p), false);
-                    }
-                }
-            }
-        }
-
-        // Cross-file SQL object lineage (CREATE TABLE/VIEW/FUNCTION -> FROM/JOIN/REFERENCES/CALL)
-        let mut sql_defs: HashMap<String, String> = HashMap::new();
-        for p in &chosen_paths {
-            let low = p.to_lowercase();
-            if low.ends_with(".sql") || low.ends_with(".psql") || low.ends_with(".ddl") || low.ends_with(".dml") {
-                if let Some(txt) = texts.get(p) {
-                    for caps in SQL_CREATE_OBJ_RE.captures_iter(txt) {
-                        sql_defs.entry(caps[1].to_lowercase()).or_insert_with(|| p.clone());
-                    }
-                }
-            }
-        }
-        if !sql_defs.is_empty() {
-            for p in &chosen_paths {
-                let low = p.to_lowercase();
-                if !(low.ends_with(".sql") || low.ends_with(".psql") || low.ends_with(".ddl") || low.ends_with(".dml")) {
-                    continue;
-                }
-                if let Some(txt) = texts.get(p) {
-                    for caps in SQL_USE_OBJ_RE.captures_iter(txt) {
-                        let name = caps[1].to_lowercase();
-                        if let Some(def_path) = sql_defs.get(&name) {
-                            if def_path != p {
-                                if let (Some(fid), Some(tid)) =
-                                    (path_to_node_id.get(p), path_to_node_id.get(def_path))
-                                {
-                                    add_edge_with_label(fid, tid, "queries / refs", Some(p), false);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // External circular entry actor for real multi-module projects (e.g. Local Developer / User)
-        if chosen_paths.len() >= 4 {
+        // External circular entry actor for real multi-module whole-repo diagrams
+        if focus_path.is_none() && chosen_paths.len() >= 4 {
             let mut node_in_deg: HashMap<&str, usize> = HashMap::new();
             for e in &edges {
                 *node_in_deg.entry(e.to.as_str()).or_insert(0) += 1;
@@ -2067,7 +2385,10 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
                         "User / Client"
                     };
                     let actor_edge = if is_cli {
-                        format!("launches {}", repo.project_name.chars().take(18).collect::<String>())
+                        format!(
+                            "launches {}",
+                            repo.project_name.chars().take(18).collect::<String>()
+                        )
                     } else {
                         "interacts with".to_string()
                     };
@@ -2102,7 +2423,7 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
             }
         }
 
-        let stack = detect_stack(&repo, &texts);
+        let stack = detect_stack(&repo, pkg_json_txt.as_deref());
         let stack_suffix = if stack.is_empty() {
             String::new()
         } else {
@@ -2128,20 +2449,28 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
                 }
             });
 
+        let scope_note = match focus_path.as_deref() {
+            Some(fp) => format!(" (focused on `{}`)", fp),
+            None => String::new(),
+        };
         let mut parts = vec![format!(
-            "**{}** was analyzed offline using static file ranking and multi-language import resolution{}.",
-            repo.project_name, stack_suffix
+            "**{}**{} was analyzed offline file-by-file across **{} source files** using deep multi-language import & symbol resolution{}.",
+            repo.project_name,
+            scope_note,
+            read_paths.len(),
+            stack_suffix
         )];
         if let Some(r) = first_readme {
             parts.push(r);
         }
         let sub_count = groups.len().max(1);
         parts.push(format!(
-            "The diagram maps **{} key components** across **{} subsystem{}** and **{} traced dependencies** extracted from {} inspected source files ({} total files scanned).",
+            "The diagram renders **{} components** across **{} subsystem{}** and **{} visible connections** (from **{} total dependencies** traced across {} inspected source files / {} total files scanned).",
             nodes.len(),
             sub_count,
             if sub_count == 1 { "" } else { "s" },
             edges.len(),
+            total_edges_traced,
             read_paths.len(),
             repo.total_files
         ));
@@ -2177,8 +2506,13 @@ pub fn generate_local_diagram(payload: &GenerateRequestPayload) -> Result<Diagra
             total_files: repo.total_files,
             source_files_discovered: discovered,
             read_files: read_paths.len(),
+            total_edges_traced,
+            detail_level,
+            focus_path,
             core_modules,
             read_paths,
+            file_index,
+            available_scopes,
             elapsed_ms: started.elapsed().as_millis() as u64,
             stripped_path_count: 0,
             stripped_evidence_count: 0,
@@ -2206,6 +2540,8 @@ mod tests {
         let res = generate_local_diagram(&GenerateRequestPayload {
             root_path: None,
             project_name: Some("demo-rust".to_string()),
+            detail_level: None,
+            focus_path: None,
             files: Some(vec![
                 UploadedLocalFile {
                     path: "demo/README.md".to_string(),
@@ -2244,6 +2580,8 @@ mod tests {
         let res = generate_local_diagram(&GenerateRequestPayload {
             root_path: None,
             project_name: Some("ACE3".to_string()),
+            detail_level: None,
+            focus_path: None,
             files: Some(vec![
                 UploadedLocalFile {
                     path: "ACE3/addons/medical/XEH_PREP.hpp".to_string(),
@@ -2291,6 +2629,8 @@ mod tests {
         let res = generate_local_diagram(&GenerateRequestPayload {
             root_path: None,
             project_name: Some("infra-platform".to_string()),
+            detail_level: None,
+            focus_path: None,
             files: Some(vec![
                 UploadedLocalFile {
                     path: "infra/main.tf".to_string(),
@@ -2338,5 +2678,74 @@ mod tests {
         assert!(res.graph.nodes.iter().any(|n| n.path.as_deref() == Some("scripts/deploy.sh")));
         assert!(res.graph.nodes.iter().any(|n| n.path.as_deref() == Some("sql/report.sql")));
         assert!(res.graph.edges.len() >= 5, "expected tf/sh/sql edges, got {}", res.graph.edges.len());
+    }
+
+    #[test]
+    fn reads_deep_file_by_file_beyond_old_50_file_cap_and_focuses_subtree() {
+        let mut files = Vec::new();
+        // Create 85 deeply nested source files across 4 domains to verify zero shallow cutoff
+        for domain in ["auth", "billing", "catalog", "shipping"] {
+            for i in 0..20 {
+                let next = if i + 1 < 20 {
+                    format!("import {{ step{} }} from './step_{}';\n", i + 1, i + 1)
+                } else {
+                    String::new()
+                };
+                files.push(UploadedLocalFile {
+                    path: format!("mega/src/domains/{}/internal/step_{}.ts", domain, i),
+                    content: format!("{}export function step{}() {{ return {}; }}\n", next, i, i),
+                    size: None,
+                });
+            }
+        }
+        files.push(UploadedLocalFile {
+            path: "mega/src/index.ts".to_string(),
+            content: "import { step0 as a } from './domains/auth/internal/step_0';\nimport { step0 as b } from './domains/billing/internal/step_0';\nexport const run = () => [a(), b()];\n".to_string(),
+            size: None,
+        });
+
+        let deep = generate_local_diagram(&GenerateRequestPayload {
+            root_path: None,
+            project_name: Some("mega".to_string()),
+            detail_level: Some(DetailLevel::Deep),
+            focus_path: None,
+            files: Some(files.clone()),
+        })
+        .expect("deep analysis should succeed");
+
+        assert_eq!(deep.stats.read_files, 81, "should read ALL 81 files file-by-file");
+        assert!(deep.stats.total_edges_traced >= 78, "should trace all deep edges");
+        assert!(deep.graph.nodes.len() >= 80, "deep mode should render all 81 files");
+        assert!(!deep.stats.available_scopes.is_empty(), "should expose drill-down scopes");
+
+        let focused = generate_local_diagram(&GenerateRequestPayload {
+            root_path: None,
+            project_name: Some("mega".to_string()),
+            detail_level: Some(DetailLevel::Detailed),
+            focus_path: Some("src/domains/billing".to_string()),
+            files: Some(files),
+        })
+        .expect("focused analysis should succeed");
+
+        assert_eq!(focused.stats.focus_path.as_deref(), Some("src/domains/billing"));
+        let billing_nodes = focused
+            .graph
+            .nodes
+            .iter()
+            .filter(|n| {
+                n.path
+                    .as_deref()
+                    .map_or(false, |p| p.starts_with("src/domains/billing/"))
+            })
+            .count();
+        assert_eq!(billing_nodes, 20, "all 20 files inside focused subtree should appear");
+        assert!(
+            focused
+                .graph
+                .nodes
+                .iter()
+                .any(|n| n.path.as_deref() == Some("src/index.ts")),
+            "direct external caller should appear as boundary node"
+        );
     }
 }

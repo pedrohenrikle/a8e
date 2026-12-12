@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Activity,
   Box,
@@ -7,8 +7,10 @@ import {
   Code2,
   Copy,
   FileCode2,
+  FolderTree,
   GitBranch,
   Layers,
+  Search,
 } from "lucide-react";
 import { getRoleForNode } from "../../shared/node-roles";
 import type { DiagramResult } from "../../shared/types";
@@ -16,6 +18,7 @@ import type { DiagramResult } from "../../shared/types";
 interface ArchitectureReadoutProps {
   result: DiagramResult;
   onSelectFile: (relativePath: string) => void;
+  onFocusScope?: (scopePath: string) => void;
 }
 
 function renderInlineProse(text: string) {
@@ -47,10 +50,27 @@ function renderInlineProse(text: string) {
 export function ArchitectureReadout({
   result,
   onSelectFile,
+  onFocusScope,
 }: ArchitectureReadoutProps) {
   const [copiedMermaid, setCopiedMermaid] = useState(false);
+  const [fileQuery, setFileQuery] = useState("");
+  const [fileFilter, setFileFilter] = useState<"all" | "diagram" | "other">("all");
   const { readout, stats } = result;
   const tracedCount = readout.connections.filter((c) => c.evidencePath).length;
+
+  const filteredFiles = useMemo(() => {
+    const q = fileQuery.trim().toLowerCase();
+    return (stats.fileIndex ?? []).filter((entry) => {
+      if (fileFilter === "diagram" && !entry.inDiagram) return false;
+      if (fileFilter === "other" && entry.inDiagram) return false;
+      if (!q) return true;
+      return (
+        entry.path.toLowerCase().includes(q) ||
+        entry.label.toLowerCase().includes(q) ||
+        entry.group.toLowerCase().includes(q)
+      );
+    });
+  }, [stats.fileIndex, fileQuery, fileFilter]);
 
   const copyMermaid = async () => {
     await navigator.clipboard.writeText(result.mermaid);
@@ -228,6 +248,120 @@ export function ArchitectureReadout({
       <details className="disclosure">
         <summary>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <FolderTree size={15} />
+            All Analyzed Files (File-by-File Index)
+            <span className="pill-badge success">
+              {(stats.fileIndex?.length ?? stats.readFiles).toLocaleString()} indexed
+            </span>
+          </span>
+          <ChevronDown size={15} />
+        </summary>
+        <div className="disclosure-body" style={{ paddingTop: 12 }}>
+          <div className="file-index-toolbar">
+            <div className="file-search-wrap">
+              <Search size={14} className="file-search-icon" />
+              <input
+                type="text"
+                className="text-input file-search-input"
+                value={fileQuery}
+                onChange={(e) => setFileQuery(e.target.value)}
+                placeholder="Filter by file path, module name, or subsystem..."
+                aria-label="Filter analyzed files"
+              />
+            </div>
+            <div className="segmented compact" role="group" aria-label="Filter indexed files">
+              <button
+                type="button"
+                className={fileFilter === "all" ? "active" : ""}
+                onClick={() => setFileFilter("all")}
+              >
+                All ({stats.fileIndex?.length ?? 0})
+              </button>
+              <button
+                type="button"
+                className={fileFilter === "diagram" ? "active" : ""}
+                onClick={() => setFileFilter("diagram")}
+              >
+                In Diagram
+              </button>
+              <button
+                type="button"
+                className={fileFilter === "other" ? "active" : ""}
+                onClick={() => setFileFilter("other")}
+              >
+                Other Files
+              </button>
+            </div>
+          </div>
+
+          {filteredFiles.length === 0 ? (
+            <p style={{ fontSize: 13, color: "var(--ink-muted)", marginTop: 10 }}>
+              No files match the current filter.
+            </p>
+          ) : (
+            <div className="file-index-scroll">
+              <ul className="item-list">
+                {filteredFiles.slice(0, 300).map((f) => (
+                  <li key={f.path} className="item-row file-index-row">
+                    <div className="file-index-main">
+                      <button
+                        type="button"
+                        className="file-link-btn"
+                        onClick={() => onSelectFile(f.path)}
+                        title={`Inspect ${f.path}`}
+                      >
+                        {f.path}
+                      </button>
+                      <span className="pill-badge" style={{ fontSize: 11, padding: "1px 6px" }}>
+                        {f.group}
+                      </span>
+                      {f.inDiagram && (
+                        <span className="pill-badge success" style={{ fontSize: 11, padding: "1px 6px" }}>
+                          on canvas
+                        </span>
+                      )}
+                    </div>
+                    <div className="file-index-meta">
+                      <span title="Incoming references (imported by)">← {f.inDegree}</span>
+                      <span title="Outgoing references (imports)">→ {f.outDegree}</span>
+                      <span>{f.lines.toLocaleString()} ln</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              {filteredFiles.length > 300 && (
+                <div style={{ fontSize: 12, color: "var(--ink-muted)", padding: "8px 4px" }}>
+                  Showing first 300 of {filteredFiles.length.toLocaleString()} matching files — type above to narrow down.
+                </div>
+              )}
+            </div>
+          )}
+
+          {onFocusScope && (stats.availableScopes?.length ?? 0) > 0 && (
+            <div className="group-block" style={{ marginTop: 14 }}>
+              <h4>Drill into a Subfolder ({stats.availableScopes.length})</h4>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {stats.availableScopes.slice(0, 24).map((sc) => (
+                  <button
+                    key={sc.path}
+                    type="button"
+                    className={`file-link-btn${stats.focusPath === sc.path ? " active-scope" : ""}`}
+                    onClick={() => onFocusScope(sc.path)}
+                    title={`Focus diagram on ${sc.path}`}
+                  >
+                    <FolderTree size={11} style={{ marginRight: 4, verticalAlign: -1 }} />
+                    {sc.path} ({sc.fileCount})
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </details>
+
+      <details className="disclosure">
+        <summary>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
             <Activity size={15} />
             Analysis Audit &amp; Diagnostics
             <span className="pill-badge">{stats.elapsedMs} ms</span>
@@ -248,7 +382,13 @@ export function ArchitectureReadout({
             </div>
             <div className="stat-box">
               <div className="stat-label">Files Read</div>
-              <div className="stat-val">{stats.readFiles}</div>
+              <div className="stat-val">{stats.readFiles.toLocaleString()}</div>
+            </div>
+            <div className="stat-box">
+              <div className="stat-label">Deps Traced</div>
+              <div className="stat-val">
+                {(stats.totalEdgesTraced ?? 0).toLocaleString()}
+              </div>
             </div>
             <div className="stat-box">
               <div className="stat-label">Core Modules</div>

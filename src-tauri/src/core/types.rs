@@ -72,12 +72,30 @@ pub struct UploadedLocalFile {
     pub size: Option<usize>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DetailLevel {
+    Overview,
+    Detailed,
+    Deep,
+}
+
+impl Default for DetailLevel {
+    fn default() -> Self {
+        Self::Detailed
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerateRequestPayload {
     pub root_path: Option<String>,
     pub project_name: Option<String>,
     pub files: Option<Vec<UploadedLocalFile>>,
+    #[serde(default)]
+    pub detail_level: Option<DetailLevel>,
+    #[serde(default)]
+    pub focus_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -134,12 +152,39 @@ pub struct DiagramReadout {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct FileIndexEntry {
+    pub path: String,
+    pub label: String,
+    pub group: String,
+    pub role: String,
+    pub in_degree: usize,
+    pub out_degree: usize,
+    pub lines: usize,
+    pub size: usize,
+    pub in_diagram: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopeOption {
+    pub path: String,
+    pub label: String,
+    pub file_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GenerationStats {
     pub total_files: usize,
     pub source_files_discovered: usize,
     pub read_files: usize,
+    pub total_edges_traced: usize,
+    pub detail_level: DetailLevel,
+    pub focus_path: Option<String>,
     pub core_modules: Vec<String>,
     pub read_paths: Vec<String>,
+    pub file_index: Vec<FileIndexEntry>,
+    pub available_scopes: Vec<ScopeOption>,
     pub elapsed_ms: u64,
     pub stripped_path_count: usize,
     pub stripped_evidence_count: usize,
@@ -166,6 +211,8 @@ pub struct DiagramResult {
 pub struct ServerConfigInfo {
     pub cwd: String,
     pub initial_target_path: Option<String>,
+    pub initial_detail_level: Option<DetailLevel>,
+    pub initial_focus_path: Option<String>,
     pub auto_generate: bool,
     pub version: String,
 }

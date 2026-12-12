@@ -40,7 +40,7 @@ interface DiagramCanvasProps {
   geometryRef: RefObject<CarvedGeometry | null>;
 }
 
-const MIN_SCALE = 0.2;
+const MIN_SCALE = 0.08;
 const MAX_SCALE = 3.5;
 
 const TONE_SWATCH: Record<CarvedTone, { light: string; dark: string }> = {

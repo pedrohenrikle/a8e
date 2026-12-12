@@ -10,7 +10,7 @@ use super::types::{
     UploadedLocalFile,
 };
 
-pub const MAX_SCAN_ENTRIES: usize = 25_000;
+pub const MAX_SCAN_ENTRIES: usize = 100_000;
 pub const MAX_README_BYTES: usize = 128_000;
 pub const MAX_LOCAL_FILE_BYTES: usize = 512_000;
 

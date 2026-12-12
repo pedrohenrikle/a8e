@@ -48,6 +48,8 @@ function buildLayoutMermaidConfig(mergeEdges: boolean): MermaidConfig {
     startOnLoad: false,
     suppressErrorRendering: true,
     securityLevel: "antiscript",
+    maxTextSize: 250_000,
+    maxEdges: 1000,
     secure: ["securityLevel", "startOnLoad", "maxTextSize"],
     theme: "base",
     htmlLabels: false,

@@ -45,12 +45,18 @@ export interface UploadedLocalFile {
   size?: number;
 }
 
+export type DetailLevel = "overview" | "detailed" | "deep";
+
 export interface GenerateRequestPayload {
   /** Analyze a local directory directly on disk. */
   rootPath?: string;
   /** Or analyze files uploaded in-memory from the folder picker. */
   projectName?: string;
   files?: UploadedLocalFile[];
+  /** Graph depth budget: overview (~28), detailed (~64, default), deep (~150). */
+  detailLevel?: DetailLevel;
+  /** Optional relative subfolder to drill into (with direct external boundaries). */
+  focusPath?: string | null;
 }
 
 export interface ReadoutComponent {
@@ -94,12 +100,35 @@ export interface DiagramReadout {
   componentCount: number;
 }
 
+export interface FileIndexEntry {
+  path: string;
+  label: string;
+  group: string;
+  role: string;
+  inDegree: number;
+  outDegree: number;
+  lines: number;
+  size: number;
+  inDiagram: boolean;
+}
+
+export interface ScopeOption {
+  path: string;
+  label: string;
+  fileCount: number;
+}
+
 export interface GenerationStats {
   totalFiles: number;
   sourceFilesDiscovered: number;
   readFiles: number;
+  totalEdgesTraced: number;
+  detailLevel: DetailLevel;
+  focusPath: string | null;
   coreModules: string[];
   readPaths: string[];
+  fileIndex: FileIndexEntry[];
+  availableScopes: ScopeOption[];
   elapsedMs: number;
   strippedPathCount: number;
   strippedEvidenceCount: number;
@@ -138,6 +167,8 @@ export type DiagramStreamEvent =
 export interface ServerConfigInfo {
   cwd: string;
   initialTargetPath: string | null;
+  initialDetailLevel?: DetailLevel | null;
+  initialFocusPath?: string | null;
   autoGenerate: boolean;
   version: string;
 }

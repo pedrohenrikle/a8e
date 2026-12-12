@@ -17,7 +17,9 @@ import {
   FileText,
   FolderOpen,
   FolderSearch,
+  FolderTree,
   ImageDown,
+  Layers,
   Loader2,
   Moon,
   Network,
@@ -27,8 +29,10 @@ import {
   Square,
   Sun,
   Upload,
+  X,
 } from "lucide-react";
 import type {
+  DetailLevel,
   DiagramResult,
   GenerateRequestPayload,
   ServerConfigInfo,
@@ -52,7 +56,7 @@ import {
   renderCarvedPngBlob,
 } from "./carved/carved-export";
 
-const MAX_UPLOAD_FILES = 1200;
+const MAX_UPLOAD_FILES = 5000;
 const MAX_UPLOAD_FILE_BYTES = 350_000;
 const IGNORED_UPLOAD_SEGMENTS = new Set([
   ".git",
@@ -67,10 +71,19 @@ const IGNORED_UPLOAD_SEGMENTS = new Set([
   ".turbo",
   ".cache",
   "coverage",
+  ".terraform",
+  ".terragrunt-cache",
+  ".hemttout",
 ]);
 
 const TEXT_EXT =
-  /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|kts|swift|cs|cpp|cc|c|h|hpp|rb|php|ex|exs|scala|clj|vue|svelte|proto|graphql|tf|tfvars|hcl|sqf|fsm|ext|sql|psql|plsql|ddl|dml|sh|bash|zsh|ksh|fish|json|toml|yaml|yml|md|mdx|txt|rst|gradle|xml|css|scss|html)$/i;
+  /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|kts|swift|cs|cpp|cc|c|h|hpp|rb|php|ex|exs|scala|clj|vue|svelte|proto|graphql|tf|tfvars|hcl|sqf|fsm|ext|sql|psql|plsql|ddl|dml|sh|bash|zsh|ksh|fish|lua|zig|dart|groovy|nix|prisma|sol|json|toml|yaml|yml|md|mdx|txt|rst|gradle|xml|css|scss|html)$/i;
+
+const DETAIL_OPTIONS: { id: DetailLevel; label: string; hint: string }[] = [
+  { id: "overview", label: "Overview", hint: "High-level architecture (~28 nodes)" },
+  { id: "detailed", label: "Detailed", hint: "Multi-layer deep modules (~64 nodes)" },
+  { id: "deep", label: "Deep", hint: "Maximum file-by-file graph (up to 150 nodes)" },
+];
 
 export function App() {
   const [theme, setTheme] = useState<"light" | "dark">(() =>
@@ -89,6 +102,8 @@ export function App() {
   );
   const [sourceTab, setSourceTab] = useState<"disk" | "upload">("disk");
   const [rootPath, setRootPath] = useState<string>("");
+  const [detailLevel, setDetailLevel] = useState<DetailLevel>("detailed");
+  const [focusPath, setFocusPath] = useState<string>("");
   const [dirModalOpen, setDirModalOpen] = useState<boolean>(false);
 
   // Browser folder upload state (purely in-memory)
@@ -104,12 +119,15 @@ export function App() {
   const [result, setResult] = useState<DiagramResult | null>(null);
   const [inspectedFile, setInspectedFile] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState<boolean>(false);
+  const [scopeOpen, setScopeOpen] = useState<boolean>(false);
+  const [scopeQuery, setScopeQuery] = useState<string>("");
   const [toast, setToast] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const svgContainerRef = useRef<HTMLDivElement | null>(null);
   const geometryRef = useRef<CarvedGeometry | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const scopeMenuRef = useRef<HTMLDivElement | null>(null);
   const autoRanRef = useRef<boolean>(false);
 
   const showToast = (msg: string) => {
@@ -162,10 +180,18 @@ export function App() {
       .then((cfg) => {
         setServerConfig(cfg);
         const initialPath = cfg.initialTargetPath || cfg.cwd;
+        const initDepth = cfg.initialDetailLevel || "detailed";
+        const initFocus = cfg.initialFocusPath || "";
         setRootPath((prev) => prev || initialPath);
+        setDetailLevel(initDepth);
+        setFocusPath(initFocus);
         if (cfg.autoGenerate && cfg.initialTargetPath && !autoRanRef.current) {
           autoRanRef.current = true;
-          void runGeneration({ rootPath: cfg.initialTargetPath });
+          void runGeneration({
+            rootPath: cfg.initialTargetPath,
+            detailLevel: initDepth,
+            focusPath: initFocus || null,
+          });
         }
       })
       .catch(() => {
@@ -173,20 +199,32 @@ export function App() {
       });
   }, [runGeneration]);
 
-  // Close export dropdown on outside click
+  // Close dropdown menus on outside click
   useEffect(() => {
-    if (!exportOpen) return;
+    if (!exportOpen && !scopeOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (
-        e.target instanceof Node &&
-        !exportMenuRef.current?.contains(e.target)
-      ) {
-        setExportOpen(false);
+      if (e.target instanceof Node) {
+        if (exportOpen && !exportMenuRef.current?.contains(e.target)) {
+          setExportOpen(false);
+        }
+        if (scopeOpen && !scopeMenuRef.current?.contains(e.target)) {
+          setScopeOpen(false);
+        }
       }
     };
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [exportOpen]);
+  }, [exportOpen, scopeOpen]);
+
+  const filteredScopes = useMemo(() => {
+    const scopes = result?.stats.availableScopes ?? [];
+    const q = scopeQuery.trim().toLowerCase();
+    if (!q) return scopes;
+    return scopes.filter(
+      (sc) =>
+        sc.path.toLowerCase().includes(q) || sc.label.toLowerCase().includes(q),
+    );
+  }, [result?.stats.availableScopes, scopeQuery]);
 
   // In-memory map for inspecting uploaded files when clicking nodes
   const uploadedFilesMap = useMemo(() => {
@@ -254,26 +292,55 @@ export function App() {
     }
   };
 
+  const triggerGenerate = useCallback(
+    (opts?: { detail?: DetailLevel; focus?: string; resetFocus?: boolean }) => {
+      const nextDetail = opts?.detail ?? detailLevel;
+      const nextFocus = opts?.resetFocus ? "" : (opts?.focus ?? focusPath);
+      if (opts?.detail !== undefined) setDetailLevel(nextDetail);
+      if (opts?.focus !== undefined || opts?.resetFocus) setFocusPath(nextFocus);
+
+      if (sourceTab === "disk") {
+        if (!rootPath.trim()) {
+          setError("Please enter or pick a local directory path.");
+          return;
+        }
+        void runGeneration({
+          rootPath: rootPath.trim(),
+          detailLevel: nextDetail,
+          focusPath: nextFocus || null,
+        });
+      } else {
+        if (uploadedFiles.length === 0) {
+          setError("Please select a local folder to upload in-memory first.");
+          return;
+        }
+        void runGeneration({
+          projectName: uploadedProjectName,
+          files: uploadedFiles,
+          detailLevel: nextDetail,
+          focusPath: nextFocus || null,
+        });
+      }
+    },
+    [
+      detailLevel,
+      focusPath,
+      rootPath,
+      runGeneration,
+      sourceTab,
+      uploadedFiles,
+      uploadedProjectName,
+    ],
+  );
+
   const handleSubmit = (e?: FormEvent) => {
     e?.preventDefault();
     if (running) return;
-
-    if (sourceTab === "disk") {
-      if (!rootPath.trim()) {
-        setError("Please enter or pick a local directory path.");
-        return;
-      }
-      void runGeneration({ rootPath: rootPath.trim() });
-    } else {
-      if (uploadedFiles.length === 0) {
-        setError("Please select a local folder to upload in-memory first.");
-        return;
-      }
-      void runGeneration({
-        projectName: uploadedProjectName,
-        files: uploadedFiles,
-      });
-    }
+    const pathChanged =
+      sourceTab === "disk" &&
+      result?.rootPath &&
+      rootPath.trim() !== result.rootPath;
+    triggerGenerate({ resetFocus: Boolean(pathChanged) });
   };
 
   const stopGeneration = () => {
@@ -534,17 +601,128 @@ export function App() {
               <div className="workspace-header">
                 <div className="workspace-title">
                   <h2>{result.projectName}</h2>
-                  <span className="pill-badge success">Static Import Graph</span>
+                  <span className="pill-badge success">
+                    {result.stats.readFiles.toLocaleString()} /{" "}
+                    {result.stats.sourceFilesDiscovered.toLocaleString()} files read
+                  </span>
                   <span className="pill-badge">
                     {result.graph.nodes.length} nodes · {result.graph.edges.length} edges
                   </span>
+                  {result.stats.totalEdgesTraced > result.graph.edges.length && (
+                    <span className="pill-badge" title="Total static imports & symbol references traced across all read files">
+                      {result.stats.totalEdgesTraced.toLocaleString()} deps traced
+                    </span>
+                  )}
                 </div>
 
                 <div className="toolbar-group">
+                  <div
+                    className="segmented compact"
+                    role="group"
+                    aria-label="Diagram depth"
+                  >
+                    {DETAIL_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={detailLevel === opt.id ? "active" : ""}
+                        title={opt.hint}
+                        disabled={running}
+                        onClick={() => triggerGenerate({ detail: opt.id })}
+                      >
+                        <Layers size={12} /> {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {result.stats.availableScopes.length > 0 && (
+                    <div className="dropdown-wrap scope-dropdown" ref={scopeMenuRef}>
+                      <button
+                        type="button"
+                        className={`btn scope-trigger${focusPath ? " active-scope-btn" : ""}`}
+                        onClick={() => setScopeOpen((v) => !v)}
+                        aria-expanded={scopeOpen}
+                        disabled={running}
+                        title="Focus diagram on a specific subfolder"
+                      >
+                        <FolderTree size={14} />
+                        <span className="scope-trigger-label">
+                          {focusPath ||
+                            `Entire repo (${result.stats.readFiles.toLocaleString()} files)`}
+                        </span>
+                        <ChevronDown size={13} />
+                      </button>
+
+                      {focusPath && (
+                        <button
+                          type="button"
+                          className="btn icon-only scope-clear"
+                          title="Reset to entire repository"
+                          disabled={running}
+                          onClick={() => {
+                            setScopeOpen(false);
+                            triggerGenerate({ resetFocus: true });
+                          }}
+                        >
+                          <X size={13} />
+                        </button>
+                      )}
+
+                      {scopeOpen && (
+                        <div className="dropdown-menu scope-menu" role="menu">
+                          <div className="scope-search-box">
+                            <input
+                              type="text"
+                              className="text-input scope-search-input"
+                              value={scopeQuery}
+                              onChange={(e) => setScopeQuery(e.target.value)}
+                              placeholder="Filter folders..."
+                              autoFocus
+                            />
+                          </div>
+                          <div className="scope-menu-list">
+                            <button
+                              type="button"
+                              className={`dropdown-item scope-item${!focusPath ? " active" : ""}`}
+                              onClick={() => {
+                                setScopeOpen(false);
+                                setScopeQuery("");
+                                triggerGenerate({ resetFocus: true });
+                              }}
+                            >
+                              <span>Entire repo</span>
+                              <span className="scope-count">
+                                {result.stats.readFiles.toLocaleString()}
+                              </span>
+                            </button>
+                            {filteredScopes.map((sc) => (
+                              <button
+                                key={sc.path}
+                                type="button"
+                                className={`dropdown-item scope-item${focusPath === sc.path ? " active" : ""}`}
+                                onClick={() => {
+                                  setScopeOpen(false);
+                                  setScopeQuery("");
+                                  triggerGenerate({ focus: sc.path });
+                                }}
+                              >
+                                <span className="scope-item-path">{sc.path}</span>
+                                <span className="scope-count">{sc.fileCount}</span>
+                              </button>
+                            ))}
+                            {filteredScopes.length === 0 && (
+                              <div className="scope-empty">No matching folders</div>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <button
                     type="button"
                     className="btn"
-                    onClick={() => handleSubmit()}
+                    onClick={() => triggerGenerate()}
                     disabled={running}
                   >
                     <RefreshCw size={14} /> Regenerate
@@ -621,6 +799,7 @@ export function App() {
             <ArchitectureReadout
               result={result}
               onSelectFile={setInspectedFile}
+              onFocusScope={(scope) => triggerGenerate({ focus: scope })}
             />
           </>
         ) : (

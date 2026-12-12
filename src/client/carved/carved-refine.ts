@@ -844,7 +844,8 @@ export function pickBestCarving(
   viewportWidth: number,
   viewportHeight: number,
 ): CarvedGeometry {
-  const carvings = CARVE_SCALES.map((scale) => {
+  const candidateScales = layout.nodes.length > 48 ? [0.68] : CARVE_SCALES;
+  const carvings = candidateScales.map((scale) => {
     const geometry = carveForViewer(layout, scale, measure);
     const size = canvasSize(geometry);
     const cuts = geometry.tiles.filter(
